@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Redesign mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sofia+Sans:wght@400;500;700&family=Sofia+Sans+Extra+Condensed:wght@700;800&display=swap">
+<style>
+:root {
+  --blue: #1D4ED8; --green: #15803D; --kitchen: #16A34A; --line: #FFFFFF; --ball: #D4F04A; --ink: #0B1F5C;
+  --soft: #4A5785; --rule: #D5DCEF;
+  --head: "Sofia Sans Extra Condensed", "Arial Narrow", sans-serif;
+}
+* { box-sizing: border-box; }
+html { scrollbar-width: thin; }
+body { margin: 0; background: #fff; color: var(--ink); font: 400 1.0625rem/1.45 "Sofia Sans", system-ui, sans-serif; }
+body.on-court { background: var(--blue); }
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+h1, h2, .big { font-family: var(--head); font-weight: 800; line-height: 1; text-wrap: balance; }
+a { color: inherit; }
+button { font: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--ball); outline-offset: 2px; }
+.paper :focus-visible { outline-color: var(--blue); }
+[hidden] { display: none !important; }
+
+/* ---- top bar ---- */
+.bar { background: var(--blue); color: #fff; display: flex; align-items: center; gap: 12px; padding: 10px 18px; min-height: 60px; }
+.bar img { width: 40px; height: 40px; display: block; transform: scale(1.55); }
+.bar .name { font-weight: 700; line-height: 1.15; flex: 1; text-decoration: none; }
+.bar .name span { display: block; font-weight: 400; font-size: .875rem; }
+.bar button { background: none; border: 0; color: #fff; padding: 10px 6px; }
+.back { font-size: 1.5rem; line-height: 1; }
+
+/* ---- buttons ---- */
+.btn { border: 2px solid transparent; border-radius: 8px; padding: 10px 14px; font-weight: 700; min-height: 48px; }
+.btn.lime { background: var(--ball); color: var(--ink); }
+.btn.lime:hover { background: #E2F878; }
+.btn.white { background: transparent; border-color: #fff; color: #fff; }
+.btn.white:hover { background: rgba(255,255,255,.14); }
+.btn.blue { background: var(--blue); color: #fff; }
+.btn.blue:hover { background: #173FB0; }
+.btn.quiet { background: transparent; border-color: var(--rule); color: var(--ink); }
+.btn.quiet:hover { border-color: var(--blue); }
+.acts { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* ---- pickleballs ---- */
+.balls { display: flex; gap: clamp(4px, 1.4vw, 12px); }
+.ball { flex: 0 1 var(--d, 72px); aspect-ratio: 1; container-type: inline-size; display: grid; place-items: center; border-radius: 50%; background: var(--ball) var(--holes) center / 100% 100%; color: var(--ink); min-width: 0; }
+.ball b { font: 800 56cqw/1 var(--head); }
+.ball.plain { background: #fff; box-shadow: inset 0 0 0 2px var(--ink); }
+.dots { display: inline-flex; gap: 4px; vertical-align: -2px; }
+.dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; }
+.dot.on { background: var(--ball); border-color: var(--ink); }
+.court .dot.on { border-color: var(--ball); }
+
+/* ---- Home: the court is the menu ---- */
+.court-wrap { padding: 6px 18px 0; max-width: 1180px; margin: 0 auto; }
+.full { position: relative; display: flex; flex-direction: column; border: 3px solid var(--line); background: var(--green); color: #fff; }
+.half { display: flex; flex-direction: column; text-decoration: none; flex: 1; min-width: 0; }
+.half .say { padding: 18px 18px 20px; flex: 1; }
+.half h2 { font-size: 3rem; margin-bottom: 6px; }
+.half:hover h2 { text-decoration: underline; text-decoration-thickness: 4px; text-underline-offset: 5px; }
+.half p { max-width: 34ch; }
+.half .balls { margin-top: 14px; --d: 48px; }
+.kitchen { height: 92px; background: var(--kitchen); border-top: 3px solid var(--line); display: flex; justify-content: space-evenly; align-items: flex-end; overflow: visible; }
+.half.two { flex-direction: column-reverse; }
+.half.two .kitchen { height: 116px; border-top: 0; border-bottom: 3px solid var(--line); }
+.kitchen svg { height: 96px; width: auto; overflow: visible; display: block; }
+.kitchen svg:nth-child(2) { margin-bottom: 10px; }
+.net { height: 10px; margin: 0 -13px; background: #F8FAFC; border-block: 3px solid #F8FAFC; position: relative; z-index: 1; background: #64748B; }
+.net::before, .net::after { content: ""; position: absolute; top: 50%; width: 14px; height: 14px; border-radius: 50%; background: var(--ink); transform: translateY(-50%); }
+.net::before { left: -5px; } .net::after { right: -5px; }
+.sums { display: flex; gap: 28px; margin-top: 12px; }
+.sums .big { display: block; font-size: 2.1rem; }
+
+.next { max-width: 1180px; margin: 0 auto; padding: 22px 18px 40px; color: #fff; }
+.next-head { display: flex; align-items: flex-end; justify-content: space-between; }
+.next h2 { font-size: 2.25rem; padding-bottom: 14px; }
+.bench { width: 172px; display: block; margin-right: 10px; }
+.todo { background: #fff; color: var(--ink); border-radius: 4px; }
+.todo li { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.todo li + li { border-top: 1px solid var(--rule); }
+.todo div { flex: 1; min-width: 0; }
+.todo strong { display: block; }
+.todo span { color: var(--soft); }
+
+/* ---- inner pages ---- */
+.court { background: var(--green); color: #fff; border-top: 10px solid var(--blue); }
+.court-in { max-width: 860px; margin: 0 auto; padding: 24px 18px 28px; border-inline: 0 solid #fff; }
+.court h1 { font-size: clamp(2.5rem, 9vw, 3.75rem); margin-bottom: 8px; }
+.court .balls { margin: 22px 0; }
+.court .kline { background: var(--kitchen); border-top: 3px solid #fff; border-bottom: 10px solid var(--blue); }
+.kline > div { max-width: 860px; margin: 0 auto; padding: 14px 18px; color: var(--ink); font-weight: 500; }
+.crew-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.crew-head h2 { font-size: 1.75rem; }
+.crew li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; }
+.crew li > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini { display: flex; gap: 3px; flex: none; }
+.mini b { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font: 700 1.1875rem/1 var(--head); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.mini.max b { width: 29px; height: 29px; }
+.on .mini b { background: var(--ball); box-shadow: none; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 1rem; }
+.key span { display: flex; align-items: center; gap: 7px; }
+.key .dot { border-color: var(--ink); width: 14px; height: 14px; }
+@media (min-width: 760px) { .crew { columns: 2; column-gap: 56px; } .crew li { break-inside: avoid; } }
+.court:not(:has(.kline)) { border-bottom: 10px solid var(--blue); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.paper { max-width: 860px; margin: 0 auto; padding: 8px 18px 56px; }
+.paper h2 { font-size: 2rem; margin: 32px 0 6px; }
+.paper .balls { --d: 52px; margin: 12px 0 6px; align-items: center; }
+.paper .note { color: var(--soft); }
+.rows li { border-top: 1px solid var(--rule); }
+.rows li:last-child { border-bottom: 1px solid var(--rule); }
+.rows a { display: flex; align-items: center; gap: 14px; padding: 14px 4px; text-decoration: none; min-height: 56px; }
+.rows a:hover { background: #F1F5FF; }
+.rows a > div { flex: 1; min-width: 0; }
+.rows strong { display: block; }
+.rows .sub { color: var(--soft); }
+.rows .amt { text-align: right; flex: none !important; }
+.rows .amt .big { font-size: 1.6rem; display: block; }
+.tag { background: var(--ball); border-radius: 4px; padding: 2px 10px; font-weight: 700; }
+
+.picker { background: #fff; color: var(--ink); border-radius: 4px; padding: 16px; margin-bottom: 18px; max-width: 460px; }
+.grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 12px 0; }
+.grid button { aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--rule); background: #fff; color: var(--ink); font: 800 1.35rem/1 var(--head); padding: 0; }
+.grid button:hover { border-color: var(--blue); }
+.grid button[aria-pressed="true"] { background: var(--ball); border-color: var(--ink); }
+
+.score { display: grid; grid-template-columns: 1fr 10px 1fr; margin: 4px 0 22px; }
+.score > i { background: #64748B; border-inline: 3px solid #F8FAFC; margin-block: -4px; }
+.score div { padding: 4px 0; } .score div:last-child { padding-left: 20px; }
+.score .big { font-size: clamp(3rem, 14vw, 5.25rem); display: block; font-variant-numeric: tabular-nums; }
+.ask { background: var(--ball); border-radius: 4px; padding: 18px; margin-top: 24px; }
+.ask p { font-size: 1.1875rem; margin-bottom: 14px; }
+.ask .sub { font-size: 1rem; margin: -12px 0 14px; }
+.ask .btn.quiet { border-color: var(--ink); }
+
+#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 12px 20px; border-radius: 8px; width: max-content; max-width: calc(100% - 36px); }
+
+@media (min-width: 760px) {
+  .full { flex-direction: row; min-height: 372px; }
+  .half, .half.two { flex-direction: row; }
+  .half.two { flex-direction: row-reverse; }
+  .half .say { padding: 28px; }
+  .half h2 { font-size: clamp(4rem, 8vw, 6rem); }
+  .half p { font-size: 1.1875rem; }
+  .half .balls { --d: 66px; gap: 8px; margin-top: 22px; }
+  .sums { margin-top: 22px; }
+  .kitchen, .half.two .kitchen { height: auto; width: 128px; flex: none; flex-direction: column; align-items: center; justify-content: space-evenly; border: 0 solid #fff; }
+  .kitchen { border-left-width: 3px; } .half.two .kitchen { border-bottom: 0; border-right: 3px solid #fff; }
+  .kitchen svg { height: 128px; } .kitchen svg:nth-child(2) { margin: 0; }
+  .net { width: 10px; height: auto; margin: -13px 0; border-block: 0; border-inline: 3px solid #F8FAFC; }
+  .net::before, .net::after { left: 50%; right: auto; transform: translateX(-50%); top: -5px; }
+  .net::after { top: auto; bottom: -5px; }
+  .sums .big { font-size: 3.5rem; }
+  .next h2 { font-size: 2.75rem; }
+}
+@media (max-width: 420px) {
+  .todo li { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .todo .btn { width: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ball.in { animation: drop .45s cubic-bezier(.3,1.5,.6,1) backwards; animation-delay: calc(var(--i) * 45ms); }
+  @keyframes drop { from { transform: translateY(-26px) scale(.8); opacity: 0; } }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
+<header class="bar">
+  <button class="back" id="back" aria-label="Back to Home" hidden>&#8592;</button>
+  <img src="../../web/public/img/logo.svg" alt="">
+  <a class="name" href="#home">Lotto Group 6/49<span>Hillcrest Pickleball</span></a>
+  <button>Sign out</button>
+</header>
+<main id="main"></main>
+<div id="toast" role="status" hidden></div>
+
+<script>
+// Made-up people and numbers. Nothing here talks to the live app.
+const $ = (s) => document.querySelector(s);
+const st = { nums: [4, 12, 20, 28, 36, 44], locked: false, paid: false, picking: false, draft: null };
+const two = (n) => String(n).padStart(2, "0");
+const usd = (c) => "$" + (c / 100).toFixed(2);
+
+// ---- artwork: the same players, bench and ball as the current banner ----
+const HOLES = (() => {
+  let c = ""; for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5; c += `<circle cx="${(50 + 41 * Math.cos(a)).toFixed(1)}" cy="${(50 + 41 * Math.sin(a)).toFixed(1)}" r="4" fill="#8DA81F"/>`; }
+  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${c}</svg>`)}")`;
+})();
+document.documentElement.style.setProperty("--holes", HOLES);
+const player = (skin, shirt, paddle, hair, reach, rot, flip) => `<svg viewBox="-18 -66 40 69" aria-hidden="true"><g transform="scale(${flip ? -1 : 1},1) translate(${flip ? -4 : 0},0)">
+  <ellipse cx="0" cy="1" rx="11" ry="2.6" fill="#00000035"/><path d="M-3,-22 L-9,-1 M3,-22 L8,-3" stroke="${skin}" stroke-width="3.6" stroke-linecap="round"/><path d="M-11,-1 h6 M6,-3 h6" stroke="#F8FAFC" stroke-width="3" stroke-linecap="round"/>
+  <rect x="-6" y="-27" width="12" height="9" rx="2.5" fill="#1E293B"/><rect x="-6.5" y="-42" width="13" height="17" rx="5" fill="${shirt}"/><path d="M-5,-38 L-11,-28 M5,-38 L13,${reach}" stroke="${skin}" stroke-width="3" stroke-linecap="round"/>
+  <g transform="translate(13,${reach}) rotate(${rot})"><rect x="-1.3" y="-1" width="2.6" height="6" fill="#1F2937"/><rect x="-5" y="-14" width="10" height="14" rx="4.5" fill="${paddle}"/></g>
+  <circle cx="0" cy="-48" r="6" fill="${skin}"/><path d="M-6,-49 a6,6 0 0 1 12,0 z" fill="${hair}"/></g></svg>`;
+const P1 = player("#F1C27D", "#F97316", "#FACC15", "#3F2A14", -48, -39), P2 = player("#8D5524", "#EC4899", "#22D3EE", "#111827", -38, -29);
+const P3 = player("#E0AC69", "#0EA5E9", "#F472B6", "#1F2937", -52, -43, true), P4 = player("#C68642", "#FACC15", "#A78BFA", "#4B2E16", -44, -35, true);
+const sitter = (x, skin, shirt, paddle, hair) => `<g transform="translate(${x},62)"><path d="M-3,-22 L-4,-1 M3,-22 L4,-1" stroke="${skin}" stroke-width="3.6" stroke-linecap="round"/><path d="M-6,-1 h5 M2,-1 h5" stroke="#F8FAFC" stroke-width="3" stroke-linecap="round"/>
+  <rect x="-6" y="-27" width="12" height="9" rx="2.5" fill="#1E293B"/><rect x="-6.5" y="-42" width="13" height="17" rx="5" fill="${shirt}"/><path d="M-5,-38 L-8,-24 M5,-38 L8,-24" stroke="${skin}" stroke-width="3" stroke-linecap="round"/>
+  <g transform="translate(9,-22) rotate(10)"><rect x="-1.3" y="0" width="2.6" height="6" fill="#1F2937"/><rect x="-5" y="5" width="10" height="13" rx="4.5" fill="${paddle}"/></g><circle cx="0" cy="-48" r="6" fill="${skin}"/><path d="M-6,-49 a6,6 0 0 1 12,0 z" fill="${hair}"/></g>`;
+const BENCH = `<svg class="bench" viewBox="0 0 110 64" aria-hidden="true"><path d="M14,40 v24 M96,40 v24" stroke="#6B2F0A" stroke-width="4"/><rect x="6" y="36" width="98" height="7" rx="2" fill="#9A3F10"/>${sitter(36, "#FFDBAC", "#A3E635", "#F97316", "#7C4A1E")}${sitter(74, "#A0662F", "#F43F5E", "#38BDF8", "#111827")}</svg>`;
+
+const balls = (n, cls = "", label = "Your numbers") => `<div class="balls" role="img" aria-label="${label}: ${n.join(", ")}">${n.map((x, i) => `<span class="ball ${cls}" style="--i:${i}"><b>${two(x)}</b></span>`).join("")}</div>`;
+const dots = (on, of) => `<span class="dots" aria-hidden="true">${Array.from({ length: of }, (_, i) => `<i class="dot ${i < on ? "on" : ""}"></i>`).join("")}</span>`;
+const owed = () => (st.paid ? 1376 : 2753);
+
+// ---- pages ----
+function home() {
+  const todo = [
+    !st.locked && `<li><div><strong>Lock in your numbers</strong><span>Hillcrest group, Lotto 6/49</span></div><button class="btn blue" data-go="lottery">Review numbers</button></li>`,
+    !st.paid && `<li><div><strong>Priya says they paid you $13.77</strong><span>Coffee at McDonald's on Thursday</span></div><button class="btn blue" data-go="split">Check payment</button></li>`,
+    `<li><div><strong>Omar Khan wants to join</strong><span>Registered today</span></div><button class="btn blue" data-soon>Review request</button></li>`,
+  ].filter(Boolean).join("");
+  return `<div class="court-wrap"><nav class="full" aria-label="Choose an app">
+    <a class="half" href="#lottery"><div class="say"><h2>Lottery</h2><p>${st.locked ? "You're locked in for Lotto 6/49." : "Your Lotto 6/49 numbers are ready to review."}</p>${balls(st.nums)}</div><div class="kitchen">${P1}${P2}</div></a>
+    <div class="net" aria-hidden="true"></div>
+    <a class="half two" href="#split"><div class="say"><h2>SplitBill</h2><p>Split a coffee bill and settle up with friends.</p><div class="sums"><span>You owe<b class="big">$8.25</b></span><span>You're owed<b class="big">${usd(owed())}</b></span></div></div><div class="kitchen">${P3}${P4}</div></a>
+  </nav></div>
+  <section class="next"><div class="next-head"><h2>Next up</h2>${BENCH}</div><ul class="todo">${todo}</ul></section>`;
+}
+
+function lottery() {
+  // Locked in first, then by name.
+  const crew = [["Grace", 1, 5, 10, 21, 27, 35, 43], ["Leo", 1, 7, 13, 24, 32, 39, 46], ["Priya", 1, 3, 9, 17, 25, 38, 47], ["Ben", 0, 8, 16, 26, 34, 37, 42],
+    ["Marco", 0, 1, 14, 22, 31, 40, 45], ["Nina", 0, 2, 15, 23, 30, 41, 49], ["Sam", 0, 6, 11, 19, 29, 33, 48]];
+  const locked = crew.filter((c) => c[1]).length + (st.locked ? 1 : 0);
+  return `<section class="court"><div class="court-in"><h1>${st.locked ? "You're locked in" : "Your numbers"}</h1><p>Hillcrest group, Lotto 6/49. ${st.locked ? "Ask an admin if you need to change them." : "Change them as often as you like until you lock in."}</p>
+    ${balls(st.nums, "in")}
+    ${st.picking ? picker() : ""}
+    ${st.locked || st.picking ? "" : `<div class="acts"><button class="btn lime" id="lock">Lock in numbers</button><button class="btn white" id="change">Change numbers</button></div>`}</div>
+    <div class="kline"><div><div class="crew-head"><h2>Everyone else</h2><strong>${locked} of 8 locked in</strong></div>
+      <ul class="crew">${crew.map(([name, on, ...n]) => `<li class="${on ? "on" : ""}"><span>${name}</span><span class="mini" role="img" aria-label="${n.join(", ")}, ${on ? "locked in" : "still choosing"}">${n.map((x) => `<b>${two(x)}</b>`).join("")}</span></li>`).join("")}</ul>
+      <p class="key"><span><i class="dot on" aria-hidden="true"></i>Locked in</span><span><i class="dot" aria-hidden="true"></i>Still choosing</span></p></div></div></section>
+  <div class="paper">
+    <h2>Final numbers for Lotto Max</h2><p class="note">Published Monday. Nobody can change these now.</p>${balls([3, 11, 19, 27, 34, 42, 50])}
+    <h2>Last Lotto 6/49 draw</h2><p class="note">Wednesday, December 16. Bonus number 31.</p>${balls([7, 13, 22, 30, 38, 46], "plain", "Winning numbers")}
+    <h2>Look up</h2><ul class="rows">${row("Past winning numbers", "Lotto 6/49 and Lotto Max")}${row("Your groups", "Hillcrest, 8 members")}${row("All published numbers", "Every round you've been part of")}</ul>
+    <h2>Run the group</h2><ul class="rows">${row("Users and approvals", "Approve people and set roles", `<span class="tag">1 waiting</span>`)}${row("Generate numbers", "Start a new round for a group")}${row("Add a winning draw", "From a photo, a file or by hand")}${row("Audit trail", "Who changed what, and when")}</ul>
+  </div>`;
+}
+const row = (a, b, end = "") => `<li><a href="#" data-soon><div><strong>${a}</strong><span class="sub">${b}</span></div>${end}</a></li>`;
+
+function picker() {
+  const d = st.draft;
+  return `<div class="picker"><strong>Pick 6 numbers</strong> <span id="count">${d.size} of 6 picked</span><div class="grid">${Array.from({ length: 49 }, (_, i) => `<button data-n="${i + 1}" aria-pressed="${d.has(i + 1)}">${two(i + 1)}</button>`).join("")}</div>
+    <div class="acts"><button class="btn blue" id="save" ${d.size === 6 ? "" : "disabled"}>Save numbers</button><button class="btn quiet" id="cancel">Cancel</button></div></div>`;
+}
+
+function split() {
+  const s = (shop, sub, amt, side, on, of, note) => `<li><a href="#" data-soon><div><strong>${shop}</strong><span class="sub">${sub}</span><br>${dots(on, of)} ${note}</div><div class="amt"><span class="sub">${side}</span><b class="big">${amt}</b></div></a></li>`;
+  return `<section class="court"><div class="court-in"><h1>SplitBill</h1>
+    <div class="score"><div>You owe<b class="big">$8.25</b></div><i></i><div>You're owed<b class="big">${usd(owed())}</b></div></div>
+    <div class="acts"><button class="btn lime" data-soon>New split</button><button class="btn white" data-soon>Join with code</button></div></div></section>
+  <div class="paper">
+    ${st.paid ? "" : `<div class="ask"><p><strong>Priya says they paid you $13.77</strong></p><p class="sub">Coffee at McDonald's on Thursday, December 17</p><div class="acts"><button class="btn blue" id="accept">Accept payment</button><button class="btn quiet" data-soon>Not received</button></div></div>`}
+    <h2>Your splits</h2><ul class="rows">
+      ${s("McDonald's, Clayhill Rd", "Thursday, you paid $41.30", st.paid ? "$13.76" : "$27.53", "You're owed", st.paid ? 1 : 0, 2, st.paid ? "1 of 2 paid" : "0 of 2 paid")}
+      ${s("Tim Hortons, Central Pkwy", "Wednesday, Sam paid $24.75", "$8.25", "You owe", 1, 2, "1 of 2 paid")}
+      ${s("Tim Hortons, Central Pkwy", "December 9, Marco paid $19.42", "$0.00", "Settled", 3, 3, "Everyone paid")}
+    </ul></div>`;
+}
+
+// ---- behaviour ----
+let timer;
+const toast = (t) => { const e = $("#toast"); e.textContent = t; e.hidden = false; clearTimeout(timer); timer = setTimeout(() => (e.hidden = true), 2600); };
+function render(animate = true) {
+  const p = ({ lottery, split })[location.hash.slice(1)] || home, isHome = p === home;
+  $("#main").innerHTML = p(); document.body.classList.toggle("on-court", isHome); $("#back").hidden = isHome;
+  if (!animate) document.querySelectorAll(".in").forEach((b) => b.classList.remove("in"));
+  const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
+  on("#lock", () => { st.locked = true; render(false); toast("Numbers locked in"); });
+  on("#change", () => { st.picking = true; st.draft = new Set(st.nums); render(false); });
+  on("#cancel", () => { st.picking = false; render(false); });
+  on("#save", () => { st.nums = [...st.draft].sort((a, b) => a - b); st.picking = false; render(); toast("Numbers saved"); });
+  on("#accept", () => { st.paid = true; render(false); toast("Payment accepted"); });
+  document.querySelectorAll(".grid button").forEach((b) => (b.onclick = () => {
+    const n = +b.dataset.n, d = st.draft; if (d.has(n)) d.delete(n); else if (d.size < 6) d.add(n);
+    b.setAttribute("aria-pressed", d.has(n)); $("#count").textContent = `${d.size} of 6 picked`; $("#save").disabled = d.size !== 6;
+  }));
+  document.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => (location.hash = b.dataset.go)));
+  document.querySelectorAll("[data-soon]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); toast("This page isn't part of the mockup"); }));
+}
+$("#back").onclick = () => (location.hash = "home");
+addEventListener("hashchange", () => { scrollTo(0, 0); render(); });
+render();
+</script>
+</body>
+</html>

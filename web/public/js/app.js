@@ -8,14 +8,15 @@ import {
   getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, query, where, orderBy, limit, writeBatch,
   serverTimestamp, arrayRemove, deleteField, getDocs, getDoc, setDoc, updateDoc, Timestamp,
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
-import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=16";
-import { parseDrawText } from "./drawparser.js?v=16";
-import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=16";
-import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=16";
-import { decideAlerts } from "./pubalerts.js?v=16";
-import { sessionAction } from "./session.js?v=16";
-import { initSplit } from "./split.js?v=16";
-import { generate, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=16";
+import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=17";
+import { parseDrawText } from "./drawparser.js?v=17";
+import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=17";
+import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=17";
+import { decideAlerts } from "./pubalerts.js?v=17";
+import { sessionAction } from "./session.js?v=17";
+import { initSplit } from "./split.js?v=17";
+import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=17";
+import { generate, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=17";
 
 // tools/demo/run.mjs sets LOTTO_DEMO to run against the local Firebase emulators instead of the live project.
 const demo = ["localhost", "127.0.0.1"].includes(location.hostname) ? globalThis.LOTTO_DEMO : null;
@@ -29,7 +30,7 @@ if (demo) {
 
 // A browser can still hold an index.html from before SplitBill: add what that page lacks.
 if (!document.querySelector('link[href^="split.css"]')) {
-  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=16" }));
+  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=17" }));
 }
 
 const ROLES = { admin: "Admin", trusted: "Trusted user", guest: "Guest user" };
@@ -552,6 +553,7 @@ function openRememberedJoin() {
 }
 
 let renderPending = false;
+let shownPage = null;
 /** Data updates re-render, but never while the user is typing in a field (it would lose focus). */
 function scheduleRender() {
   const a = document.activeElement;
@@ -574,10 +576,14 @@ function render() {
   const r = route();
   const ready = S.session === "ready";
   $("#signOutBtn").hidden = S.session === "signedOut" || S.session === "loading";
-  $("#who").textContent = ready && S.me ? `${S.me.name} · ${ROLES[S.me.role] || ""}` : "";
+  $("#who").textContent = ready && S.me ? `${S.me.name}, ${ROLES[S.me.role] || ""}` : "";
   $("#backBtn").hidden = !(ready && isApproved(S.me) && r.length > 0);
-  // Court banner only on the sign-in page and Home, so other pages keep their space.
-  $("#courtBanner").hidden = !(S.session === "signedOut" || (ready && r.length === 0));
+  // The banner is on the sign-in page (and while waiting for approval); on Home the court is the menu.
+  $("#courtBanner").hidden = !(S.session === "signedOut" || (ready && !isApproved(S.me)));
+  document.body.classList.toggle("on-court", ready && isApproved(S.me) && r.length === 0);
+  const here = `${S.session}/${r.join("/")}`;
+  main.classList.toggle("nav", here !== shownPage); // balls drop in when a page opens, not on every update
+  shownPage = here;
   const inSplit = ready && isApproved(S.me) && r[0] === "split";
   const brand = $("#brandName"); // missing in an index.html cached from before SplitBill
   if (brand) brand.textContent = inSplit ? "SplitBill" : "Lotto Group 6/49";
@@ -688,67 +694,174 @@ function viewAuth(main) {
 }
 
 // ---------------------------------------------------------------- member views
+const mineIn = (p) => p.assignmentList.find((a) => a.uid === S.me.uid);
+const dayOf = (ts) => { const d = toDate(ts); return d ? d.toLocaleDateString("en-CA", { weekday: "long", month: "long", day: "numeric" }) : "just now"; };
+const drawDay = (s) => {
+  const [y, m, d] = String(s || "").split("-").map(Number);
+  return y && m && d ? new Date(y, m - 1, d).toLocaleDateString("en-CA", { weekday: "long", year: "numeric", month: "long", day: "numeric" }) : String(s || "");
+};
+/** Lime = done, outlined = still waiting. */
+const dots = (on, of) => (of > 0 && of <= 10 ? `<span class="dots" aria-hidden="true">${Array.from({ length: of }, (_, i) => `<i class="dot ${i < on ? "on" : ""}"></i>`).join("")}</span>` : "");
+const bigBalls = (nums, label = "Your numbers") => `<div class="mine-balls" role="img" aria-label="${label}: ${sortNums(nums).join(", ")}">${sortNums(nums).map((n, i) => `<span style="--i:${i}"><b>${two(n)}</b></span>`).join("")}</div>`;
+const miniBalls = (nums) => `<span class="mini ${nums.length > 6 ? "seven" : ""}" aria-hidden="true">${sortNums(nums).map((n) => `<b>${two(n)}</b>`).join("")}</span>`;
+
 function pubCard(p) {
-  const mine = p.assignmentList.find((a) => a.uid === S.me.uid);
+  const mine = mineIn(p);
   return `<div class="card link" data-go="pub/${esc(p.id)}">
-    <div class="row"><h3 class="grow">${esc(p.groupName)}</h3><span class="muted small">${fmt(p.createdAt)}</span></div>
-    <div class="chips"><span class="chip lot">${esc(p.lottery.name)}</span><span class="chip ${p.isOpen ? "gold" : ""}">${esc(p.statusLabel)}</span></div>
-    ${mine ? balls(mine.numbers, "hi") + (p.isOpen ? `<div class="small muted">${mine.lockedIn ? "You locked in these numbers" : "Review your numbers and lock them in"}</div>` : "")
-      : `<div class="muted small">${p.assignmentList.length} members · by ${esc(p.adminName)}</div>`}
+    <div class="row"><h3 class="grow">${esc(p.groupName)}, ${esc(p.lottery.name)}</h3><span class="muted small">${dayOf(p.createdAt)}</span></div>
+    <div>${p.isOpen ? `${dots(p.lockedCount, p.assignmentList.length)}${p.lockedCount} of ${p.assignmentList.length} locked in` : `<span class="chip gold">Final</span>`}</div>
+    ${mine ? balls(mine.numbers, !p.isOpen || mine.lockedIn ? "hi" : "") + (p.isOpen && !mine.lockedIn ? `<div>Review your numbers and lock them in</div>` : "")
+      : `<div class="muted small">${p.assignmentList.length} members, sent by ${esc(p.adminName)}</div>`}
   </div>`;
 }
 
 function tile(title, sub, path, extra = "") {
-  return `<div class="card link" data-go="${path}"><div class="row"><h3 class="grow">${esc(title)}</h3>${extra}</div><div class="muted small">${esc(sub)}</div></div>`;
+  return `<div class="card link" data-go="${path}"><div class="row"><div class="grow"><h3>${esc(title)}</h3><div class="muted">${esc(sub)}</div></div>${extra}</div></div>`;
 }
 
 function bindGo(main) {
-  main.querySelectorAll("[data-go]").forEach((el) => (el.onclick = () => go(el.dataset.go)));
+  main.querySelectorAll("[data-go]").forEach((el) => {
+    el.onclick = () => go(el.dataset.go);
+    if (el.tagName !== "DIV") return;
+    el.tabIndex = 0; el.setAttribute("role", "link");
+    el.onkeydown = (e) => { if (e.key === "Enter" && e.target === el) go(el.dataset.go); };
+  });
 }
 
-const LOTTERY_ICON = `<svg viewBox="0 0 72 72" aria-hidden="true"><circle cx="26" cy="27" r="17" fill="#FFC83D"/><circle cx="26" cy="27" r="10" fill="#fff"/><text x="26" y="31.5" text-anchor="middle" font-size="12" font-weight="800" fill="#1E3A8A" font-family="system-ui,sans-serif">49</text><circle cx="49" cy="44" r="16" fill="#D7F205"/><circle cx="49" cy="44" r="9.5" fill="#fff"/><text x="49" y="48.2" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1E3A8A" font-family="system-ui,sans-serif">07</text></svg>`;
-const SPLIT_ICON = `<svg viewBox="0 0 72 72" aria-hidden="true"><path d="M18 8h36v54l-6-4-6 4-6-4-6 4-6-4-6 4z" fill="#fff"/><path d="M25 20h22M25 28h14" stroke="#0B6E4F" stroke-width="3.5" stroke-linecap="round"/><path d="M36 36v16" stroke="#0B6E4F" stroke-width="2.5" stroke-dasharray="3 3"/><circle cx="28" cy="44" r="5.5" fill="#FFC83D"/><circle cx="44" cy="44" r="5.5" fill="#FFC83D"/></svg>`;
+/** The round to show first: one I still have to lock in, then any open one, then my newest. */
+function myRounds() {
+  const mine = S.pubs.filter((p) => (p.memberIds || []).includes(S.me.uid) && mineIn(p));
+  const first = mine.find((p) => p.isOpen && !mineIn(p).lockedIn) || mine.find((p) => p.isOpen) || mine[0] || null;
+  return { mine, first };
+}
 
-/** Home: one button per app. Users and approvals are shared by both. */
+/** Home: the court is the menu. Lottery on one side of the net, SplitBill on the other. */
 function viewHome(main) {
-  const me = S.me;
-  const toLock = S.pubs.filter((p) => p.isOpen && p.assignmentList.some((a) => a.uid === me.uid && !a.lockedIn)).length;
-  const toConfirm = splitBill.pendingCount();
-  const pending = S.users.filter((u) => u.status === "pending").length;
-  main.innerHTML = `<div class="card hero"><h1 style="margin:0">Hi, ${esc(me.name)}</h1><span class="chip gold">${esc(ROLES[me.role])}</span></div>
-    <div class="home-apps">
-      <button class="app-btn lottery" data-go="lottery">${toLock ? `<span class="badge">${toLock} to lock in</span>` : ""}${LOTTERY_ICON}<b>Lottery</b><small>Lotto 6/49 and Lotto Max numbers</small></button>
-      <button class="app-btn split" data-go="split">${toConfirm ? `<span class="badge">${toConfirm} to confirm</span>` : ""}${SPLIT_ICON}<b>SplitBill</b><small>Split a coffee bill with friends</small></button>
-    </div>
-    ${isAdmin(me) && pending ? tile("Users & approvals", "New people are waiting for your approval", "users", `<span class="badge">${pending} pending</span>`) : ""}`;
+  const { mine, first } = myRounds();
+  const toLock = mine.filter((p) => p.isOpen && !mineIn(p).lockedIn);
+  const toPublish = isAdmin(S.me) ? S.pubs.filter((p) => p.isOpen && p.allLockedIn) : [];
+  const pending = isAdmin(S.me) ? S.users.filter((u) => u.status === "pending") : [];
+  const money = splitBill.totals();
+  const say = !first ? "Lotto 6/49 and Lotto Max numbers for your group."
+    : !first.isOpen ? `Your final ${first.lottery.name} numbers.`
+    : mineIn(first).lockedIn ? `You're locked in for ${first.lottery.name}.` : `Your ${first.lottery.name} numbers are ready to review.`;
+  const item = (title, sub, label, path) => `<li><div><strong>${esc(title)}</strong><span>${esc(sub)}</span></div><button class="btn" data-go="${esc(path)}">${label}</button></li>`;
+  const todo = [
+    ...toLock.map((p) => item("Lock in your numbers", `${p.groupName}, ${p.lottery.name}`, "Review numbers", `pub/${p.id}`)),
+    ...splitBill.toConfirm().map((t) => item(`${t.name} says they paid you ${t.amount}`, `${t.shop}, ${t.when}`, "Check payment", "split")),
+    ...toPublish.map((p) => item("Everyone has locked in", `${p.groupName}, ${p.lottery.name}`, "Publish numbers", `pub/${p.id}`)),
+    ...(pending.length === 1 ? [item(`${pending[0].name} wants to join`, `Registered ${dayOf(pending[0].createdAt)}`, "Review request", `user/${pending[0].uid}`)]
+      : pending.length ? [item(`${pending.length} people want to join`, "They are waiting for your approval", "Review requests", "users")] : []),
+  ];
+  main.innerHTML = `<div class="court-wrap"><h1 class="sr">Home</h1><nav class="full" aria-label="Choose an app">
+      <a class="half" href="#/lottery"><div class="say"><h2>Lottery</h2><p>${esc(say)}</p>${first ? bigBalls(mineIn(first).numbers) : ""}</div><div class="kitchen">${LOTTERY_PLAYERS}</div></a>
+      <div class="net" aria-hidden="true"></div>
+      <a class="half two" href="#/split"><div class="say"><h2>SplitBill</h2><p>Split a coffee bill and settle up with friends.</p>
+        <div class="sums"><span>You owe<b class="big">${esc(money.owe)}</b></span><span>You're owed<b class="big">${esc(money.owed)}</b></span></div></div><div class="kitchen">${SPLIT_PLAYERS}</div></a>
+    </nav></div>
+    <section class="next"><div class="next-head"><h2>Next up</h2>${BENCH}</div>
+      <ul class="todo">${todo.join("") || `<li><div><strong>You're all caught up</strong><span>New numbers and payments to check will show here.</span></div></li>`}</ul></section>`;
   bindGo(main);
+}
+
+/** My numbers large, everyone else's small below, and the admin's publish button. */
+function roundHtml(p) {
+  const admin = isAdmin(S.me);
+  const mine = mineIn(p);
+  const where = `${esc(p.groupName)}, ${esc(p.lottery.name)}.`;
+  const total = p.assignmentList.length;
+  const others = p.assignmentList.filter((a) => a !== mine).sort((a, b) => (p.isOpen ? (b.lockedIn ? 1 : 0) - (a.lockedIn ? 1 : 0) : 0) || byName(a, b));
+  const title = !mine ? esc(p.groupName) : !p.isOpen ? "Your final numbers" : mine.lockedIn ? "You're locked in" : "Your numbers";
+  const text = !p.isOpen ? `${where} Published ${dayOf(p.finalizedAt || p.createdAt)}. Nobody can change these now.`
+    : !mine ? `${where} Sent ${dayOf(p.createdAt)} by ${esc(p.adminName)}.`
+    : mine.lockedIn ? `${where} ${admin ? "Release your lock if you need to change them." : "Ask an admin if you need to change them."}`
+    : `${where} Change them as often as you like until you lock in.`;
+  const row = (a) => {
+    const done = !p.isOpen || a.lockedIn;
+    return `<li><button type="button" class="${done ? "on" : ""}" data-member="${esc(a.uid)}" aria-label="${esc(a.name)}: ${sortNums(a.numbers).join(", ")}. ${!p.isOpen ? "Final" : a.lockedIn ? "Locked in" : "Still choosing"}"><span class="nm">${esc(a.name)}</span>${miniBalls(a.numbers)}</button></li>`;
+  };
+  return `<section class="court"><div class="court-in"><h1>${title}</h1><p>${text}</p>
+      ${mine ? bigBalls(mine.numbers) : ""}
+      ${mine?.modified ? `<div class="was"><span>Changed ${mine.modCount > 1 ? `${mine.modCount} times` : "once"}. First numbers:</span>${balls(mine.originalNumbers, "sm")}</div>` : ""}
+      ${mine && p.isOpen ? `<div class="acts">${mine.lockedIn ? (admin ? `<button class="btn" id="releaseMine" data-busy-disable>Release my lock</button>` : "")
+        : `<button class="btn lime" id="lockMine" data-busy-disable>Lock in numbers</button><button class="btn" id="changeBtn" data-busy-disable>Change numbers</button>`}</div>` : ""}</div>
+    <div class="kline"><div>
+      <div class="crew-head"><h2>${mine ? "Everyone else" : "Everyone's numbers"}</h2><strong>${p.isOpen ? `${p.lockedCount} of ${total} locked in` : `${total} ${total === 1 ? "member" : "members"}`}</strong></div>
+      ${others.length ? `<ul class="crew">${others.map(row).join("")}</ul>` : `<p>Nobody else is in this round.</p>`}
+      ${p.isOpen && others.length ? `<p class="key" aria-hidden="true"><span><i class="dot on"></i>Locked in</span><span><i class="dot"></i>Still choosing</span></p>` : ""}
+      ${admin && p.isOpen ? `<div class="admin-line"><p>${p.allLockedIn ? "Everyone has locked in. After you publish, nobody can change these numbers."
+        : "Tap a name to lock in for that person or release their lock. You can publish when everyone has locked in."}</p>
+        <button class="btn" id="finalBtn" ${p.allLockedIn ? "" : "disabled"}>Publish final numbers</button></div>` : ""}
+    </div></div></section>`;
+}
+
+function bindRound(main, p) {
+  const mine = mineIn(p), admin = isAdmin(S.me);
+  const on = (id, fn) => { const b = main.querySelector(id); if (b) b.onclick = fn; };
+  on("#changeBtn", () => openChange(p, mine));
+  on("#lockMine", () => modal({
+    title: "Lock in your numbers?",
+    body: `${balls(mine.numbers, "hi")}<p>After this you can't change them unless an administrator releases your lock.</p>`,
+    ok: "Lock in", onOk: () => { run(() => A.lockIn(p, mine), "Your numbers are locked in."); },
+  }));
+  on("#releaseMine", () => openMember(p, mine));
+  main.querySelectorAll("[data-member]").forEach((b) => (b.onclick = () => openMember(p, p.assignmentList.find((a) => a.uid === b.dataset.member))));
+  on("#finalBtn", () => modal({
+    title: "Publish final numbers?",
+    body: "<p>Nobody will be able to change these numbers again, and they are saved permanently.</p>",
+    ok: "Publish", onOk: () => { finalizePub(p); },
+  }));
+
+  /** One member's numbers; an admin can also lock in for them or release their lock. */
+  function openMember(pub, a) {
+    const self = a.uid === S.me.uid, name = esc(a.name), act = admin && pub.isOpen;
+    const state = !pub.isOpen ? "These numbers are final." : a.lockedIn ? `Locked in ${dayOf(a.lockedAt)}.` : "Still choosing. These can change until they lock in.";
+    const effect = !act ? "" : a.lockedIn ? `<p>${self ? "You" : name} will be able to change the numbers again, and must lock in again before you can publish.</p>`
+      : `<p>${name} won't be able to change these unless you release the lock.</p>`;
+    modal({
+      title: a.name,
+      body: `${balls(a.numbers, !pub.isOpen || a.lockedIn ? "hi" : "")}<p>${state}</p>
+        ${a.modified ? `<p class="muted">First numbers:</p>${balls(a.originalNumbers, "sm muted")}` : ""}${effect}`,
+      cancel: act ? "Cancel" : null,
+      ok: !act ? "Close" : a.lockedIn ? "Release lock" : "Lock in for them",
+      onOk: () => {
+        if (!act) return;
+        if (a.lockedIn) run(() => A.releaseLock(pub, a), self ? "You can change your numbers again." : `${a.name} can change their numbers again.`);
+        else run(() => A.lockIn(pub, a), `${a.name}'s numbers are locked in.`);
+      },
+    });
+  }
 }
 
 function viewLottery(main) {
   const me = S.me;
-  const myGroups = S.groups.filter((g) => (g.memberIds || []).includes(me.uid));
-  const myPubs = S.pubs.filter((p) => (p.memberIds || []).includes(me.uid));
+  const { mine, first } = myRounds();
+  const others = mine.filter((p) => p !== first).slice(0, 3);
+  const groups = S.groups.filter((g) => (g.memberIds || []).includes(me.uid));
   const pending = S.users.filter((u) => u.status === "pending").length;
-  let h = `<h1>Lottery</h1>`;
-  if (isAdmin(me)) {
-    h += `<h2>Administration</h2><div class="grid-tiles">
-      ${tile("Users & approvals", "Approve registrations, set roles and permissions", "users", pending ? `<span class="badge">${pending} pending</span>` : "")}
-      ${tile("Lottery groups", "Create groups and manage members", "groups")}
-      ${tile("Winning numbers history", "Add and edit past draw results", "winning")}
-      ${tile("Generate & publish numbers", "Create unique combinations for a group", "generate")}
-      ${tile("All publications", `${S.pubs.length} published so far`, "pubs")}
-      ${tile("Audit trail", "Every generation, publication and change", "audit")}
-    </div>`;
-  } else {
-    h += tile("Winning numbers history", "Past draw results", "winning");
-  }
+  let h = first ? roundHtml(first)
+    : `<section class="court"><div class="court-in"><h1>Lottery</h1><p>No numbers have been sent to you yet. They show here as soon as your admin sends them.</p></div></section>`;
   h += notifyCardHtml();
-  h += `<h2>My groups</h2>`;
-  h += myGroups.length ? myGroups.map((g) => `<div class="card link" data-go="group/${esc(g.id)}"><h3>${esc(g.name)}</h3><div class="muted small">${(g.memberIds || []).length} members</div></div>`).join("")
-    : `<p class="muted">You are not in any group yet.</p>`;
-  h += `<div class="row"><h2 class="grow">My latest numbers</h2>${myPubs.length > 3 ? `<button class="btn link" data-go="pubs">See all</button>` : ""}</div>`;
-  h += myPubs.length ? myPubs.slice(0, 3).map(pubCard).join("") : `<p class="muted">No numbers have been published for you yet.</p>`;
+  if (others.length) h += `<h2>Your other rounds</h2>${others.map(pubCard).join("")}`;
+  for (const lot of LOTTERIES) {
+    const w = S.winning.find((x) => x.lottery.id === lot.id);
+    if (w) h += `<h2>Last ${esc(lot.name)} draw</h2><p class="muted">${esc(drawDay(w.drawDate))}. Bonus number ${two(w.bonus)}.</p>${balls(w.numbers || [])}`;
+  }
+  h += `<h2>Look up</h2>
+    ${tile("Past winning numbers", "Lotto 6/49 and Lotto Max", "winning")}
+    ${groups.map((g) => tile(g.name, `Your group, ${(g.memberIds || []).length} members`, `group/${esc(g.id)}`)).join("")}
+    ${tile("Published numbers", isAdmin(me) ? "Every round, for all groups" : "Every round you've been part of", "pubs")}`;
+  if (!groups.length) h += `<p class="muted">You aren't in a group yet. An admin can add you to one.</p>`;
+  if (isAdmin(me)) {
+    h += `<h2>Run the group</h2>
+      ${tile("Users and approvals", "Approve people, set roles and permissions", "users", pending ? `<span class="badge">${pending} waiting</span>` : "")}
+      ${tile("Groups", "Create groups and choose members", "groups")}
+      ${tile("Generate numbers", "Start a new round for a group", "generate")}
+      ${tile("Add a winning draw", "From a photo, a file or by hand", "winning")}
+      ${tile("Audit trail", "Who changed what, and when", "audit")}`;
+  }
   main.innerHTML = h;
+  if (first) bindRound(main, first);
   bindGo(main);
   const on = main.querySelector("#notifyOn");
   if (on) on.onclick = async () => {
@@ -759,8 +872,8 @@ function viewLottery(main) {
 }
 
 function viewPubs(main) {
-  main.innerHTML = `<h1>${isAdmin(S.me) ? "All publications" : "My publications"}</h1>` +
-    (S.pubs.length ? S.pubs.map(pubCard).join("") : `<p class="muted">Nothing published yet.</p>`);
+  main.innerHTML = `<h1>Published numbers</h1>` +
+    (S.pubs.length ? S.pubs.map(pubCard).join("") : `<p class="muted">Nothing has been published yet.</p>`);
   bindGo(main);
 }
 
@@ -769,13 +882,12 @@ function viewGroup(main, id) {
   if (!g) { main.innerHTML = `<h1>Group</h1><p class="muted">This group is not available.</p>`; return; }
   const names = (g.memberIds || []).map((u) => g.memberNames?.[u] || "Unknown").sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   const list = S.pubs.filter((p) => p.groupId === g.id);
-  main.innerHTML = `<div class="row"><h1 class="grow">${esc(g.name)}</h1>${isAdmin(S.me) ? `<button class="btn outline" data-go="group-edit/${esc(g.id)}">Edit</button>` : ""}</div>
-    <div class="card"><h3>${names.length} members</h3>
-      ${can(S.me, "viewGroupMembers") ? names.map((n) => `<div>• ${esc(n)}</div>`).join("") : `<div class="muted">Your administrator has not enabled viewing the member list.</div>`}
-    </div>
-    ${isAdmin(S.me) ? `<button class="btn block" id="genHere">Generate numbers for this group</button>` : ""}
-    <h2>Publications</h2>
-    ${list.length ? list.map(pubCard).join("") : `<p class="muted">No publications for this group yet.</p>`}`;
+  main.innerHTML = `<div class="band"><h1>${esc(g.name)}</h1><p>${names.length} ${names.length === 1 ? "member" : "members"}</p>
+      ${isAdmin(S.me) ? `<div class="acts" style="margin-top:16px"><button class="btn lime" id="genHere">Generate numbers</button><button class="btn" data-go="group-edit/${esc(g.id)}">Edit group</button></div>` : ""}</div>
+    <h2>Members</h2>
+    ${can(S.me, "viewGroupMembers") ? `<p>${names.map(esc).join(", ")}</p>` : `<p class="muted">Your administrator has not enabled viewing the member list.</p>`}
+    <h2>Numbers for this group</h2>
+    ${list.length ? list.map(pubCard).join("") : `<p class="muted">No numbers have been sent to this group yet.</p>`}`;
   bindGo(main);
   const gh = $("#genHere");
   if (gh) gh.onclick = () => { S.draftGroupId = g.id; S.draft = null; go("generate"); };
@@ -783,75 +895,9 @@ function viewGroup(main, id) {
 
 function viewPub(main, id) {
   const p = S.pubs.find((x) => x.id === id);
-  if (!p) { main.innerHTML = `<h1>Publication</h1><p class="muted">Loading… If this stays empty, the publication isn't available to you.</p>`; return; }
-  const me = S.me;
-  const admin = isAdmin(me);
-  const mine = p.assignmentList.find((a) => a.uid === me.uid);
-  let mineHtml = "";
-  if (mine) {
-    let state;
-    if (!p.isOpen) state = `<div class="muted small">These are your final numbers.</div>`;
-    else if (mine.lockedIn) state = `<div class="muted small">You locked in these numbers on ${fmt(mine.lockedAt)}. To change them, ask an administrator to release your lock.</div>`;
-    else state = `<div class="muted small">Change your numbers as often as you like. When you're happy, lock them in, with or without changes.</div>
-      <div class="row" style="margin-top:8px"><button class="btn outline" id="changeBtn" data-busy-disable>Change numbers</button>
-      <button class="btn" data-lock="${esc(mine.uid)}" data-busy-disable>Lock in</button></div>`;
-    mineHtml = `<div class="card mine"><h3>Your numbers</h3>${balls(mine.numbers, "hi lg")}
-      ${mine.modified ? `<div class="muted small">Changed ${mine.modCount || 1} time(s). Originally generated:</div>${balls(mine.originalNumbers, "sm muted")}` : ""}
-      ${state}</div>`;
-  }
-  main.innerHTML = `
-    <div class="card"><div class="small muted">Publication ${esc(p.id)}</div>
-      <h1 style="margin:4px 0">${esc(p.groupName)}</h1>
-      <div class="muted">Sent ${fmt(p.createdAt)} by ${esc(p.adminName)}</div>
-      ${!p.isOpen && p.finalizedAt ? `<div class="muted">Final numbers published ${fmt(p.finalizedAt)} by ${esc(p.finalizedByName)}</div>` : ""}
-      <div class="chips"><span class="chip lot">${esc(p.lottery.name)}</span><span class="chip ${p.isOpen ? "gold" : ""}">${esc(p.statusLabel)}</span></div>
-    </div>
-    ${admin && p.isOpen ? `<div class="card hero"><h3>Final publication</h3>
-      <div class="muted small">${p.allLockedIn ? "Every member has locked in. Lock the round to publish the final numbers. After that nobody can change them."
-        : `${p.lockedCount} of ${p.assignmentList.length} members have locked in. You can lock in for a member yourself, or release a lock so they can change again.`}</div>
-      <button class="btn" id="finalBtn" style="margin-top:8px" ${p.allLockedIn ? "" : "disabled"}>Lock &amp; publish final numbers</button></div>` : ""}
-    ${mineHtml}
-    <h2>All members</h2>
-    ${p.assignmentList.map((a) => `<div class="card">
-      <div class="row"><h3 class="grow">${esc(a.name)}${a.uid === me.uid ? " (you)" : ""}</h3>
-        ${a.modified ? `<span class="chip gold">Changed</span>` : ""}
-        ${p.isOpen ? `<span class="chip ${a.lockedIn ? "" : "rejected"}">${a.lockedIn ? "Locked in" : "Not confirmed"}</span>` : ""}</div>
-      ${balls(a.numbers, a.uid === me.uid ? "hi" : "")}
-      ${a.modified ? `<div class="row small muted">was ${balls(a.originalNumbers, "sm muted")}</div>` : ""}
-      ${admin && p.isOpen ? (a.lockedIn
-        ? `<button class="btn outline" data-release="${esc(a.uid)}" data-busy-disable>Release lock</button>`
-        : `<button class="btn outline" data-lock="${esc(a.uid)}" data-busy-disable>${a.uid === me.uid ? "Lock in" : "Lock in for member"}</button>`) : ""}
-    </div>`).join("")}`;
-
-  const member = (uid) => p.assignmentList.find((a) => a.uid === uid);
-  const cb = $("#changeBtn");
-  if (cb) cb.onclick = () => openChange(p, mine);
-  main.querySelectorAll("[data-lock]").forEach((b) => (b.onclick = () => {
-    const a = member(b.dataset.lock);
-    const self = a.uid === me.uid;
-    modal({
-      title: self ? "Lock in your numbers?" : `Lock in for ${a.name}?`,
-      body: `${balls(a.numbers, "hi")}<p>${self ? "After this you can't change them unless an administrator releases your lock." : `${esc(a.name)} won't be able to change these unless you release the lock.`}</p>`,
-      ok: "Lock in",
-      onOk: () => { run(() => A.lockIn(p, a), self ? "Your numbers are locked in." : `${a.name}'s numbers are locked in.`); },
-    });
-  }));
-  main.querySelectorAll("[data-release]").forEach((b) => (b.onclick = () => {
-    const a = member(b.dataset.release);
-    modal({
-      title: `Release ${a.name}'s lock?`,
-      body: `<p>${esc(a.name)} will be able to change their numbers again and must lock in again before you can publish the final numbers.</p>`,
-      ok: "Release",
-      onOk: () => { run(() => A.releaseLock(p, a), `${a.name} can change their numbers again.`); },
-    });
-  }));
-  const fb = $("#finalBtn");
-  if (fb) fb.onclick = () => modal({
-    title: "Lock & publish final numbers?",
-    body: "<p>Nobody will be able to change these numbers again, and they are saved permanently.</p>",
-    ok: "Lock & publish",
-    onOk: () => { finalizePub(p); },
-  });
+  if (!p) { main.innerHTML = `<h1>Numbers</h1><p class="muted">Loading… If this stays empty, this round isn't available to you.</p>`; return; }
+  main.innerHTML = `${roundHtml(p)}<p class="small muted" style="padding-top:16px">Sent ${fmt(p.createdAt)} by ${esc(p.adminName)}.${!p.isOpen && p.finalizedAt ? ` Final numbers published ${fmt(p.finalizedAt)} by ${esc(p.finalizedByName)}.` : ""} Round ${esc(p.id)}.</p>`;
+  bindRound(main, p);
 }
 
 async function finalizePub(p) {
@@ -930,12 +976,12 @@ function openChange(pub, mine) {
 
 // ---------------------------------------------------------------- admin: users
 let userFilter = "pending";
-function statusChip(s) { return `<span class="chip ${s === "approved" ? "" : s}">${esc(cap(s))}</span>`; }
+function statusChip(s) { return `<span class="chip ${s === "approved" ? "gold" : s}">${esc(cap(s))}</span>`; }
 
 function viewUsers(main) {
   const filters = [["pending", "Pending"], ["approved", "Approved"], ["rejected", "Rejected"], ["all", "All"]];
   const shown = userFilter === "all" ? S.users : S.users.filter((u) => u.status === userFilter);
-  main.innerHTML = `<h1>Users & approvals</h1>
+  main.innerHTML = `<h1>Users and approvals</h1>
     <div class="chips">${filters.map(([k, l]) => `<button data-filter="${k}" class="${userFilter === k ? "on" : ""}">${l} (${k === "all" ? S.users.length : S.users.filter((u) => u.status === k).length})</button>`).join("")}</div>
     ${shown.length ? shown.map((u) => `<div class="card link" data-go="user/${esc(u.uid)}">
       <h3>${esc(u.name)}</h3><div class="muted small">${esc(u.email)}</div>
@@ -953,10 +999,10 @@ function viewUser(main, uid) {
   if (!u) { main.innerHTML = `<h1>User</h1><p class="muted">User not found.</p>`; return; }
   const self = u.uid === S.me.uid;
   const theirs = S.groups.filter((g) => (g.memberIds || []).includes(u.uid));
-  main.innerHTML = `<div class="card"><h1 style="margin:0">${esc(u.name)}</h1><div>${esc(u.email)}</div>
-      ${u.phone ? `<div>${esc(u.phone)}</div>` : ""}<div class="muted small">Registered ${fmt(u.createdAt)}</div>${statusChip(u.status)}</div>
+  main.innerHTML = `<div class="band"><h1>${esc(u.name)}</h1><p>${esc(u.email)}${u.phone ? `, ${esc(u.phone)}` : ""}</p><p>Registered ${fmt(u.createdAt)}</p></div>
     <h2>Registration</h2>
-    <div class="row">
+    <p>${statusChip(u.status)}</p>
+    <div class="acts">
       ${u.status !== "approved" ? `<button class="btn" id="approve">Approve</button>` : ""}
       ${u.status !== "rejected" && !self ? `<button class="btn danger" id="reject">${u.status === "approved" ? "Revoke access" : "Reject"}</button>` : ""}
     </div>
@@ -991,9 +1037,9 @@ function viewUser(main, uid) {
 
 // ---------------------------------------------------------------- admin: groups
 function viewGroups(main) {
-  main.innerHTML = `<h1>Lottery groups</h1>
+  main.innerHTML = `<h1>Groups</h1>
     ${S.groups.length ? S.groups.map((g) => `<div class="card link" data-go="group/${esc(g.id)}"><h3>${esc(g.name)}</h3>
-      <div class="muted small">${(g.memberIds || []).length} members · created ${fmt(g.createdAt)}</div></div>`).join("") : `<p class="muted">No groups yet. Use + to create one.</p>`}
+      <div class="muted small">${(g.memberIds || []).length} members, created ${dayOf(g.createdAt)}</div></div>`).join("") : `<p class="muted">No groups yet. Use + to create one.</p>`}
     <button class="btn fab" data-go="group-edit/new" title="New group" aria-label="New group">+</button>`;
   bindGo(main);
 }
@@ -1012,7 +1058,7 @@ function viewGroupEdit(main, id) {
     <h2>Members (<span id="mCount">${f.members.size}</span>)</h2>
     <p class="small muted">Only approved users can be added. Up to ${L649.exclusiveLimit} members (Lotto 6/49) or ${lotteryOf("max").exclusiveLimit} members (Lotto Max) get completely non-overlapping numbers.</p>
     ${approved.map((u) => `<label class="check"><input type="checkbox" data-member="${esc(u.uid)}" ${f.members.has(u.uid) ? "checked" : ""}>
-      <span class="grow"><div>${esc(u.name)}</div><div class="small muted">${esc(u.email)} · ${esc(ROLES[u.role])}</div></span></label>`).join("")}
+      <span class="grow"><div>${esc(u.name)}</div><div class="small muted">${esc(u.email)}, ${esc(ROLES[u.role])}</div></span></label>`).join("")}
     <p><button class="btn block" id="saveGroup" data-busy-disable>Save group</button></p>
     ${existing ? `<p><button class="btn danger block" id="delGroup">Delete group</button></p>` : ""}`;
   $("#gName").oninput = (e) => (f.name = e.target.value);
@@ -1057,8 +1103,8 @@ function importCardHtml() {
   return `<div class="card"><h3>Import ${esc(fileName)} (${esc(winImport.lottery.name)})</h3>
     <ul class="small">
       <li><b>${toAdd.length}</b> new draw${toAdd.length === 1 ? "" : "s"} to add${toAdd.length ? ` (${esc(dates[0])} to ${esc(dates[dates.length - 1])})` : ""}</li>
-      <li>${alreadySaved.length} already saved — skipped</li>
-      <li>${errors.length} line${errors.length === 1 ? "" : "s"} with problems — skipped</li>
+      <li>${alreadySaved.length} already saved, skipped</li>
+      <li>${errors.length} line${errors.length === 1 ? "" : "s"} with problems, skipped</li>
     </ul>
     ${errors.length ? `<div class="small error-list">${errors.slice(0, 20).map((e) => `<div>Line ${e.line}: ${esc(e.message)}</div>`).join("")}${errors.length > 20 ? `<div>…and ${errors.length - 20} more</div>` : ""}</div>` : ""}
     <div class="row">
@@ -1098,14 +1144,14 @@ function viewWinning(main) {
   const admin = isAdmin(S.me);
   const lot = winLottery;
   const list = S.winning.filter((w) => w.lottery.id === lot.id);
-  main.innerHTML = `<h1>Winning numbers history</h1>
+  main.innerHTML = `<h1>Past winning numbers</h1>
     ${lotteryChips(lot, "data-winlot")}
     <p class="muted">${list.length} ${esc(lot.name)} draws recorded (drawn every ${esc(lot.drawDays)}). These combinations are never generated again.</p>
     ${admin ? importCardHtml() : ""}
     ${list.map((w) => `<div class="card ${admin ? "link" : ""}" ${admin ? `data-go="winning-edit/${esc(w.id)}"` : ""}>
-      <h3>${esc(w.drawDate)}</h3>
-      <div class="balls">${sortNums(w.numbers || []).map((n) => `<span class="ball">${two(n)}</span>`).join("")} <span>+</span> <span class="ball hi">${two(w.bonus)}</span></div>
-      <div class="muted small">${[w.goldenBall ? `Golden Ball ${esc(w.goldenBall)}` : "", `Encore ${esc(w.encore)}`].filter(Boolean).join(" · ")}</div>
+      <h3>${esc(drawDay(w.drawDate))}</h3>
+      <div class="balls">${sortNums(w.numbers || []).map((n) => `<span class="ball">${two(n)}</span>`).join("")} <span>and bonus</span> <span class="ball">${two(w.bonus)}</span></div>
+      <div class="muted small">${[w.goldenBall ? `Golden Ball ${esc(w.goldenBall)}` : "", `Encore ${esc(w.encore)}`].filter(Boolean).join(", ")}</div>
       ${w.maxMillionsSets.length ? `<div class="muted small">MAXMILLIONS: ${w.maxMillionsSets.length} set${w.maxMillionsSets.length === 1 ? "" : "s"}</div>
         ${w.maxMillionsSets.map((set) => balls(set, "sm muted")).join("")}` : ""}</div>`).join("")}
     ${admin ? `<button class="btn fab" data-go="winning-edit/new" title="Add draw" aria-label="Add draw">+</button>` : ""}`;
@@ -1408,7 +1454,7 @@ function viewGenerate(main) {
   const g = S.groups.find((x) => x.id === S.draftGroupId);
   const n = g ? eligible(g).length : 0;
   const lot = S.draftLottery;
-  let h = `<h1>Generate & publish</h1>`;
+  let h = `<h1>Generate numbers</h1>`;
   if (!S.draft) {
     h += `<h2>1. Choose the lottery</h2>${lotteryChips(lot, "data-genlot")}
       <p class="muted small">${esc(lot.name)}: ${lot.pick} numbers from 1 to ${lot.max}, drawn every ${esc(lot.drawDays)}.</p>`;
@@ -1421,7 +1467,7 @@ function viewGenerate(main) {
       <p class="muted small">Past winning combinations and every combination ever published are excluded.</p>
       <button class="btn block" id="genBtn" ${g ? "" : "disabled"} data-busy-disable>Generate ${esc(lot.name)} combinations</button>`;
   } else {
-    h += `<div class="card mine"><h3>Review — ${esc(g?.name || "")} · ${esc(lot.name)}</h3><div class="muted small">Not sent yet. Members see these after you send them for review.</div></div>`;
+    h += `<div class="card mine"><h3>Review: ${esc(g?.name || "")}, ${esc(lot.name)}</h3><div class="muted small">Not sent yet. Members see these after you send them for review.</div></div>`;
     h += S.draft.map(({ user, nums }) => `<div class="card"><h3>${esc(user.name)}</h3>${balls(nums)}</div>`).join("");
     h += `<div class="row" style="margin:12px 0"><button class="btn outline grow" id="regen" data-busy-disable>Regenerate</button>
       <button class="btn outline grow" id="discard" data-busy-disable>Discard</button></div>
@@ -1458,7 +1504,7 @@ function viewGenerate(main) {
 // ---------------------------------------------------------------- audit
 function viewAudit(main) {
   main.innerHTML = `<h1>Audit trail</h1>` + (S.audit.length ? S.audit.map((e) => `<div class="card">
-    <div class="row"><strong class="grow">${esc((e.action || "").replace(/_/g, " "))}</strong><span class="muted small">${fmt(e.at)}</span></div>
+    <div class="row"><strong class="grow">${esc(cap((e.action || "").replace(/_/g, " ").toLowerCase()))}</strong><span class="muted small">${fmt(e.at)}</span></div>
     <div>${esc(e.details)}</div><div class="muted small">by ${esc(e.byName)}</div></div>`).join("") : `<p class="muted">No activity yet.</p>`);
 }
 

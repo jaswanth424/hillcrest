@@ -5,9 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -81,8 +79,8 @@ fun CsvImportCard(vm: AppViewModel, lottery: Lottery) {
                     (if (dates.isNotEmpty()) " (${dates.first()} to ${dates.last()})" else ""),
                 fontWeight = FontWeight.SemiBold,
             )
-            Muted("${p.alreadySaved} already saved — skipped")
-            Muted("${p.errors.size} line${if (p.errors.size == 1) "" else "s"} with problems — skipped")
+            Muted("${p.alreadySaved} already saved, skipped")
+            Muted("${p.errors.size} line${if (p.errors.size == 1) "" else "s"} with problems, skipped")
             p.errors.take(20).forEach { Text("Line ${it.line}: ${it.message}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             if (p.errors.size > 20) Text("…and ${p.errors.size - 20} more", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

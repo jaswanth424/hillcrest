@@ -1,42 +1,22 @@
 package com.lottogroup.app649.ui
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
-import com.lottogroup.app649.R
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Surface
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import com.lottogroup.app649.data.Assignment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.Button
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,156 +26,177 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lottogroup.app649.data.AppUser
 import com.lottogroup.app649.data.Publication
-import com.lottogroup.app649.data.Roles
 import com.lottogroup.app649.data.Status
+import com.lottogroup.app649.domain.Lotteries
 import com.lottogroup.app649.domain.Lottery
 
-/** Home: one button per app. Users and approvals are shared by both. */
+private fun Publication.mine(uid: String) = assignments.firstOrNull { it.uid == uid }
+
+private fun myRounds(pubs: List<Publication>, uid: String) = pubs.filter { uid in it.memberIds && it.mine(uid) != null }
+
+/** The round to show first: one I still have to lock in, then any open one, then my newest. */
+private fun firstRound(mine: List<Publication>, uid: String) =
+    mine.firstOrNull { it.isOpen && it.mine(uid)?.lockedIn == false } ?: mine.firstOrNull { it.isOpen } ?: mine.firstOrNull()
+
+private class Todo(val title: String, val sub: String, val label: String, val to: Screen)
+
+/** Home: the court is the menu. Lottery on one side of the net, SplitBill on the other, then what needs doing. */
 @Composable
 fun HomeScreen(vm: AppViewModel, me: AppUser) {
     val pubs by vm.publications.collectAsStateWithLifecycle()
     val users by vm.users.collectAsStateWithLifecycle()
-    val toLock = pubs.count { p -> p.isOpen && p.assignments.any { it.uid == me.uid && !it.lockedIn } }
-    val toConfirm = vm.split.toConfirm.size
-    val pending = users.count { it.status == Status.PENDING }
+    val mine = myRounds(pubs, me.uid)
+    val first = firstRound(mine, me.uid)
+    val my = first?.mine(me.uid)
+    val pending = if (me.isAdmin) users.filter { it.status == Status.PENDING } else emptyList()
+    val (owe, owed) = splitTotals(vm.split)
 
-    Page("Lotto Group 6/49", onBack = null, logo = true, actions = {
+    val todo = buildList {
+        mine.filter { it.isOpen && it.mine(me.uid)?.lockedIn == false }
+            .forEach { add(Todo("Lock in your numbers", "${it.groupName}, ${it.lotteryDef.name}", "Review numbers", Screen.PublicationDetail(it.id))) }
+        vm.split.toConfirm.forEach { (o, m) -> add(Todo("${m.s.name} says they paid you ${money(m.cents, o.bill.currency)}", "${o.bill.shop}, ${whenText(o.bill)}", "Check payment", Screen.SplitHome)) }
+        if (me.isAdmin) pubs.filter { it.isOpen && it.allLockedIn }
+            .forEach { add(Todo("Everyone has locked in", "${it.groupName}, ${it.lotteryDef.name}", "Publish numbers", Screen.PublicationDetail(it.id))) }
+        if (pending.size == 1) add(Todo("${pending[0].name} wants to join", "Registered ${day(pending[0].createdAt)}", "Review request", Screen.UserDetail(pending[0].uid)))
+        else if (pending.size > 1) add(Todo("${pending.size} people want to join", "They are waiting for your approval", "Review requests", Screen.Users))
+    }
+
+    Page("Home", onBack = null, container = Court, band = null, actions = {
         TextButton(onClick = vm::signOut) { Text("Sign out", color = Color.White) }
     }) {
-        item { CourtBanner() }
         item {
-            InfoCard(container = MaterialTheme.colorScheme.primaryContainer) {
-                Text("Hi, ${me.name}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip(Roles.label(me.role), Gold) }
-            }
+            CourtMenu({ vm.go(Screen.Lottery) }, { vm.go(Screen.SplitHome) }, lottery = {
+                Text("Lottery", style = MaterialTheme.typography.displayLarge)
+                Text(when {
+                    first == null || my == null -> "Lotto 6/49 and Lotto Max numbers for your group."
+                    !first.isOpen -> "Your final ${first.lotteryDef.name} numbers."
+                    my.lockedIn -> "You're locked in for ${first.lotteryDef.name}."
+                    else -> "Your ${first.lotteryDef.name} numbers are ready to review."
+                })
+                if (my != null) Column(Modifier.padding(top = 6.dp)) { BigBalls(my.numbers, 52.dp) }
+            }, split = {
+                Text("SplitBill", style = MaterialTheme.typography.displayLarge)
+                Text("Split a coffee bill and settle up with friends.")
+                Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                    Column { Text("You owe"); Text(owe, style = MaterialTheme.typography.headlineLarge) }
+                    Column { Text("You're owed"); Text(owed, style = MaterialTheme.typography.headlineLarge) }
+                }
+            })
         }
         item {
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AppButton("Lottery", "Lotto 6/49 and Lotto Max numbers", if (toLock > 0) "$toLock to lock in" else null,
-                    listOf(Color(0xFF2563EB), Color(0xFF1E3A8A)), onClick = { vm.go(Screen.Lottery) }) {
-                    Box(Modifier.size(72.dp)) {
-                        Ball(49, 40.dp, highlight = true)
-                        Box(Modifier.align(Alignment.BottomEnd)) { Ball(7, 38.dp) }
+            Column(Modifier.padding(top = 10.dp)) {
+                CompositionLocalProvider(LocalContentColor provides Color.White) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                        Text("Next up", Modifier.weight(1f).padding(bottom = 10.dp), style = MaterialTheme.typography.headlineLarge)
+                        Bench()
                     }
                 }
-                AppButton("SplitBill", "Split a coffee bill with friends", if (toConfirm > 0) "$toConfirm to confirm" else null,
-                    listOf(Color(0xFF0F8A63), Color(0xFF064E38)), onClick = { vm.go(Screen.SplitHome) }) {
-                    Image(painterResource(R.drawable.ic_splitbill), contentDescription = null, Modifier.size(72.dp))
+                Surface(shape = RoundedCornerShape(4.dp), color = Color.White, contentColor = Ink) {
+                    Column(Modifier.fillMaxWidth()) {
+                        if (todo.isEmpty()) Column(Modifier.padding(16.dp)) {
+                            Text("You're all caught up", fontWeight = FontWeight.Bold)
+                            Muted("New numbers and payments to check will show here.")
+                        }
+                        todo.forEachIndexed { i, t ->
+                            if (i > 0) HorizontalDivider(color = Rule)
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Text(t.title, fontWeight = FontWeight.Bold); Muted(t.sub) }
+                                Button(onClick = { vm.go(t.to) }) { Text(t.label) }
+                            }
+                        }
+                    }
                 }
-            }
-        }
-        if (me.isAdmin && pending > 0) item {
-            InfoCard(onClick = { vm.go(Screen.Users) }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Users & approvals", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    Badge { Text("$pending pending") }
-                }
-                Muted("New people are waiting for your approval")
             }
         }
     }
 }
 
-@Composable
-private fun RowScope.AppButton(title: String, subtitle: String, badge: String?, colors: List<Color>, onClick: () -> Unit, icon: @Composable () -> Unit) {
-    Column(
-        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(Brush.verticalGradient(colors))
-            .clickable(role = Role.Button, onClick = onClick).padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 20.dp), contentAlignment = Alignment.CenterEnd) { if (badge != null) Badge { Text(badge) } }
-        icon()
-        Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text(subtitle, color = Color.White.copy(alpha = .92f), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-        VSpace(6.dp)
-    }
-}
-
-/** Everything about Lotto 6/49 and Lotto Max. */
+/** My current round, then the last draws and everything to look up. Admin tools are at the end. */
 @Composable
 fun LotteryScreen(vm: AppViewModel, me: AppUser, onBack: () -> Unit) {
     val groups by vm.groups.collectAsStateWithLifecycle()
     val pubs by vm.publications.collectAsStateWithLifecycle()
     val users by vm.users.collectAsStateWithLifecycle()
+    val winning by vm.winning.collectAsStateWithLifecycle()
     val myGroups = groups.filter { me.uid in it.memberIds }
-    val myPubs = pubs.filter { me.uid in it.memberIds }
+    val mine = myRounds(pubs, me.uid)
+    val first = firstRound(mine, me.uid)
+    val others = mine.filter { it !== first }.take(3)
     val pending = users.count { it.status == Status.PENDING }
 
-    Page("Lottery", onBack) {
-        if (me.isAdmin) {
-            item { SectionTitle("Administration") }
-            item {
-                InfoCard(onClick = { vm.go(Screen.Users) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Users & approvals", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        if (pending > 0) Badge { Text("$pending pending") }
-                    }
-                    Muted("Approve registrations, set roles and trusted-user permissions")
+    Page("Lottery", onBack, band = {
+        if (first != null) RoundCourt(vm, me, first)
+        else PageBand("Lottery", "No numbers have been sent to you yet. They show here as soon as your admin sends them.")
+    }) {
+        if (others.isNotEmpty()) item { SectionTitle("Your other rounds") }
+        items(others, key = { "p" + it.id }) { p -> PublicationCard(p, me.uid) { vm.go(Screen.PublicationDetail(p.id)) } }
+
+        Lotteries.all.forEach { lot ->
+            val w = winning.firstOrNull { it.lottery == lot.id }
+            if (w != null) item(key = "w" + lot.id) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionTitle("Last ${lot.name} draw")
+                    Muted("${drawDay(w.drawDate)}. Bonus number ${two(w.bonus)}.")
+                    BallRow(w.numbers)
                 }
             }
-            item { Tile("Lottery groups", "Create groups and manage members") { vm.go(Screen.Groups) } }
-            item { Tile("Winning numbers history", "Add and edit past draw results") { vm.go(Screen.Winning) } }
-            item { Tile("Generate & publish numbers", "Create unique combinations for a group") { vm.go(Screen.Generate) } }
-            item { Tile("All publications", "${pubs.size} published so far") { vm.go(Screen.Publications) } }
-            item { Tile("Audit trail", "Every generation, publication and change") { vm.go(Screen.Audit) } }
-        } else {
-            item { Tile("Winning numbers history", "Past draw results") { vm.go(Screen.Winning) } }
         }
 
-        item { SectionTitle("My groups") }
-        if (myGroups.isEmpty()) item { Muted("You are not in any group yet.") }
-        items(myGroups, key = { "g" + it.id }) { g ->
-            InfoCard(onClick = { vm.go(Screen.GroupDetail(g.id)) }) {
-                Text(g.name, style = MaterialTheme.typography.titleMedium)
-                Muted("${g.memberIds.size} members")
-            }
-        }
+        item { SectionTitle("Look up") }
+        item { Tile("Past winning numbers", "Lotto 6/49 and Lotto Max") { vm.go(Screen.Winning) } }
+        items(myGroups, key = { "g" + it.id }) { g -> Tile(g.name, "Your group, ${g.memberIds.size} members") { vm.go(Screen.GroupDetail(g.id)) } }
+        item { Tile("Published numbers", if (me.isAdmin) "Every round, for all groups" else "Every round you've been part of") { vm.go(Screen.Publications) } }
+        if (myGroups.isEmpty()) item { Muted("You aren't in a group yet. An admin can add you to one.") }
 
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { SectionTitle("My latest numbers") }
-                if (myPubs.size > 3) TextButton(onClick = { vm.go(Screen.Publications) }) { Text("See all") }
-            }
+        if (me.isAdmin) {
+            item { SectionTitle("Run the group") }
+            item { Tile("Users and approvals", "Approve people, set roles and permissions", if (pending > 0) "$pending waiting" else null) { vm.go(Screen.Users) } }
+            item { Tile("Groups", "Create groups and choose members") { vm.go(Screen.Groups) } }
+            item { Tile("Generate numbers", "Start a new round for a group") { vm.go(Screen.Generate) } }
+            item { Tile("Add a winning draw", "From a photo, a file or by hand") { vm.go(Screen.Winning) } }
+            item { Tile("Audit trail", "Who changed what, and when") { vm.go(Screen.Audit) } }
         }
-        if (myPubs.isEmpty()) item { Muted("No numbers have been published for you yet.") }
-        items(myPubs.take(3), key = { "p" + it.id }) { p -> PublicationCard(p, me.uid) { vm.go(Screen.PublicationDetail(p.id)) } }
     }
 }
 
 @Composable
-private fun Tile(title: String, subtitle: String, onClick: () -> Unit) = InfoCard(onClick = onClick) {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    Muted(subtitle)
+private fun Tile(title: String, subtitle: String, badge: String? = null, onClick: () -> Unit) = InfoCard(onClick = onClick) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Muted(subtitle)
+        }
+        if (badge != null) Chip(badge, Lime)
+    }
 }
 
 @Composable
 fun PublicationCard(p: Publication, myUid: String, onClick: () -> Unit) = InfoCard(onClick = onClick) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(p.groupName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        Muted(fmt(p.createdAt))
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Chip(p.lotteryDef.name, Color(0xFFDCE6FF))
-        Chip(p.statusLabel, if (p.isOpen) Gold else MaterialTheme.colorScheme.primaryContainer)
-    }
-    val mine = p.assignments.firstOrNull { it.uid == myUid }
+    val mine = p.mine(myUid)
+    Text("${p.groupName}, ${p.lotteryDef.name}", style = MaterialTheme.typography.titleMedium)
+    Muted(day(p.createdAt))
+    if (p.isOpen) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Dots(p.lockedCount, p.assignments.size)
+        Text("${p.lockedCount} of ${p.assignments.size} locked in")
+    } else Chip("Final", Lime)
     if (mine != null) {
-        BallRow(mine.numbers, highlight = true)
-        if (p.isOpen) Muted(if (mine.lockedIn) "You locked in these numbers" else "Review your numbers and lock them in")
+        BallRow(mine.numbers, highlight = !p.isOpen || mine.lockedIn)
+        if (p.isOpen && !mine.lockedIn) Text("Review your numbers and lock them in")
     } else {
-        Muted("${p.assignments.size} members · by ${p.adminName}")
+        Muted("${p.assignments.size} members, sent by ${p.adminName}")
     }
 }
 
 @Composable
 fun PublicationsScreen(vm: AppViewModel, me: AppUser, onBack: () -> Unit) {
     val pubs by vm.publications.collectAsStateWithLifecycle()
-    Page(if (me.isAdmin) "All publications" else "My publications", onBack) {
-        if (pubs.isEmpty()) item { Muted("Nothing published yet.") }
+    Page("Published numbers", onBack) {
+        if (pubs.isEmpty()) item { Muted("Nothing has been published yet.") }
         items(pubs, key = { it.id }) { p -> PublicationCard(p, me.uid) { vm.go(Screen.PublicationDetail(p.id)) } }
     }
 }
@@ -205,28 +206,22 @@ fun GroupDetailScreen(vm: AppViewModel, me: AppUser, groupId: String, onBack: ()
     val groups by vm.groups.collectAsStateWithLifecycle()
     val pubs by vm.publications.collectAsStateWithLifecycle()
     val g = groups.firstOrNull { it.id == groupId }
-    Page(g?.name ?: "Group", onBack, actions = {
-        if (me.isAdmin && g != null) TextButton(onClick = { vm.go(Screen.GroupEdit(g.id)) }) { Text("Edit", color = Color.White) }
+    Page("Group", onBack, band = {
+        if (g == null) PageBand("Group")
+        else PageBand(g.name, "${g.memberIds.size} ${if (g.memberIds.size == 1) "member" else "members"}", actions = if (!me.isAdmin) null else ({
+            CourtButton("Generate numbers", lime = true) { vm.draftGroupId = g.id; vm.discardDraft(); vm.go(Screen.Generate) }
+            CourtButton("Edit group") { vm.go(Screen.GroupEdit(g.id)) }
+        }))
     }) {
         if (g == null) { item { Muted("This group is not available.") }; return@Page }
+        item { SectionTitle("Members") }
         item {
-            InfoCard {
-                Text("${g.memberIds.size} members", style = MaterialTheme.typography.titleMedium)
-                if (vm.canSeeMembers(me)) {
-                    g.memberIds.map { g.memberNames[it] ?: "Unknown" }.sortedBy { it.lowercase() }.forEach { Text("• $it") }
-                } else {
-                    Muted("Your administrator has not enabled viewing the member list.")
-                }
-            }
+            if (vm.canSeeMembers(me)) Text(g.memberIds.map { g.memberNames[it] ?: "Unknown" }.sortedBy { it.lowercase() }.joinToString(", "))
+            else Muted("Your administrator has not enabled viewing the member list.")
         }
-        if (me.isAdmin) item {
-            Button(onClick = { vm.draftGroupId = g.id; vm.discardDraft(); vm.go(Screen.Generate) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Generate numbers for this group")
-            }
-        }
-        item { SectionTitle("Publications") }
+        item { SectionTitle("Numbers for this group") }
         val list = pubs.filter { it.groupId == g.id }
-        if (list.isEmpty()) item { Muted("No publications for this group yet.") }
+        if (list.isEmpty()) item { Muted("No numbers have been sent to this group yet.") }
         items(list, key = { it.id }) { p -> PublicationCard(p, me.uid) { vm.go(Screen.PublicationDetail(p.id)) } }
     }
 }
@@ -235,123 +230,18 @@ fun GroupDetailScreen(vm: AppViewModel, me: AppUser, groupId: String, onBack: ()
 fun PublicationDetailScreen(vm: AppViewModel, me: AppUser, pubId: String, onBack: () -> Unit) {
     val pubs by vm.publications.collectAsStateWithLifecycle()
     val p = pubs.firstOrNull { it.id == pubId }
-    var editing by remember { mutableStateOf(false) }
-    var confirmLock by remember { mutableStateOf<Assignment?>(null) }
-    var confirmRelease by remember { mutableStateOf<Assignment?>(null) }
-    var confirmFinal by remember { mutableStateOf(false) }
-
-    Page(p?.groupName ?: "Publication", onBack) {
-        if (p == null) {
-            item { Muted("Loading… If this stays empty, the publication isn't available to you.") }
-            return@Page
-        }
-        item {
-            InfoCard {
-                Text("Publication ${p.id}", style = MaterialTheme.typography.labelMedium)
-                Text(p.groupName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Chip(p.lotteryDef.name, Color(0xFFDCE6FF))
-                Muted("Sent ${fmt(p.createdAt)} by ${p.adminName}")
-                if (!p.isOpen && p.finalizedAt != null) Muted("Final numbers published ${fmt(p.finalizedAt)} by ${p.finalizedByName}")
-                Chip(p.statusLabel, if (p.isOpen) Gold else MaterialTheme.colorScheme.primaryContainer)
-            }
-        }
-        if (me.isAdmin && p.isOpen) item {
-            InfoCard(container = MaterialTheme.colorScheme.primaryContainer) {
-                Text("Final publication", style = MaterialTheme.typography.titleMedium)
-                Muted(
-                    if (p.allLockedIn) "Every member has locked in. Lock the round to publish the final numbers. After that nobody can change them."
-                    else "${p.lockedCount} of ${p.assignments.size} members have locked in. You can lock in for a member yourself, or release a lock so they can change again."
-                )
-                Button(enabled = p.allLockedIn && !vm.busy, onClick = { confirmFinal = true }) { Text("Lock & publish final numbers") }
-            }
-        }
-        val mine = p.assignments.firstOrNull { it.uid == me.uid }
-        if (mine != null) item {
-            InfoCard(container = MaterialTheme.colorScheme.secondaryContainer) {
-                Text("Your numbers", style = MaterialTheme.typography.titleMedium)
-                BallRow(mine.numbers, size = 40.dp, highlight = true)
-                if (mine.modified) {
-                    Muted("Changed ${mine.modCount} time(s). Originally generated:")
-                    BallRow(mine.originalNumbers, size = 28.dp, muted = true)
-                }
-                when {
-                    !p.isOpen -> Muted("These are your final numbers.")
-                    mine.lockedIn -> Muted("You locked in these numbers on ${fmt(mine.lockedAt)}. To change them, ask an administrator to release your lock.")
-                    else -> {
-                        Muted("Change your numbers as often as you like. When you're happy, lock them in, with or without changes.")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(enabled = !vm.busy, onClick = { editing = true }) { Text("Change numbers") }
-                            Button(enabled = !vm.busy, onClick = { confirmLock = mine }) { Text("Lock in") }
-                        }
-                    }
-                }
-            }
-        }
-        item { SectionTitle("All members") }
-        items(p.assignments, key = { it.uid }) { a ->
-            InfoCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(a.name + if (a.uid == me.uid) " (you)" else "", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    if (a.modified) Chip("Changed", Gold)
-                    if (p.isOpen) Chip(if (a.lockedIn) "Locked in" else "Not confirmed", if (a.lockedIn) MaterialTheme.colorScheme.primaryContainer else Color(0xFFFFD9D6))
-                }
-                BallRow(a.numbers, highlight = a.uid == me.uid)
-                if (a.modified) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Muted("was")
-                    BallRow(a.originalNumbers, size = 24.dp, muted = true)
-                }
-                if (me.isAdmin && p.isOpen) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (a.lockedIn) OutlinedButton(enabled = !vm.busy, onClick = { confirmRelease = a }) { Text("Release lock") }
-                    else OutlinedButton(enabled = !vm.busy, onClick = { confirmLock = a }) { Text(if (a.uid == me.uid) "Lock in" else "Lock in for member") }
-                }
-            }
+    Page("Numbers", onBack, band = { if (p != null) RoundCourt(vm, me, p) else PageBand("Numbers") }) {
+        if (p == null) item { Muted("Loading… If this stays empty, this round isn't available to you.") }
+        else item {
+            val final = if (!p.isOpen && p.finalizedAt != null) " Final numbers published ${fmt(p.finalizedAt)} by ${p.finalizedByName}." else ""
+            Text("Sent ${fmt(p.createdAt)} by ${p.adminName}.$final Round ${p.id}.", style = MaterialTheme.typography.bodySmall, color = Soft)
         }
     }
-
-    if (p == null) return
-    val mine = p.assignments.firstOrNull { it.uid == me.uid }
-    if (editing && mine != null) ChangeNumbersDialog(
-        lottery = p.lotteryDef,
-        initial = mine.numbers.toSet(),
-        onDismiss = { editing = false },
-        onSubmit = { nums, force, onWarn -> vm.changeMyNumbers(p, nums, force, onWarn) { editing = false } },
-    )
-    confirmLock?.let { a ->
-        val self = a.uid == me.uid
-        AlertDialog(
-            onDismissRequest = { confirmLock = null },
-            title = { Text(if (self) "Lock in your numbers?" else "Lock in for ${a.name}?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BallRow(a.numbers, highlight = true)
-                    Text(if (self) "After this you can't change them unless an administrator releases your lock." else "${a.name} won't be able to change these unless you release the lock.")
-                }
-            },
-            confirmButton = { TextButton(onClick = { vm.lockIn(p, a); confirmLock = null }) { Text("Lock in") } },
-            dismissButton = { TextButton(onClick = { confirmLock = null }) { Text("Cancel") } },
-        )
-    }
-    confirmRelease?.let { a ->
-        AlertDialog(
-            onDismissRequest = { confirmRelease = null },
-            title = { Text("Release ${a.name}'s lock?") },
-            text = { Text("${a.name} will be able to change their numbers again and must lock in again before you can publish the final numbers.") },
-            confirmButton = { TextButton(onClick = { vm.releaseLock(p, a); confirmRelease = null }) { Text("Release") } },
-            dismissButton = { TextButton(onClick = { confirmRelease = null }) { Text("Cancel") } },
-        )
-    }
-    if (confirmFinal) AlertDialog(
-        onDismissRequest = { confirmFinal = false },
-        title = { Text("Lock & publish final numbers?") },
-        text = { Text("Nobody will be able to change these numbers again, and they are saved permanently. Members are notified.") },
-        confirmButton = { TextButton(onClick = { confirmFinal = false; vm.finalizePublication(p) }) { Text("Lock & publish") } },
-        dismissButton = { TextButton(onClick = { confirmFinal = false }) { Text("Cancel") } },
-    )
 }
 
 /** Full-width dialog so the whole grid (1–49, or 1–52 for Lotto Max) is always visible. */
 @Composable
-private fun ChangeNumbersDialog(
+internal fun ChangeNumbersDialog(
     lottery: Lottery,
     initial: Set<Int>,
     onDismiss: () -> Unit,
@@ -362,7 +252,7 @@ private fun ChangeNumbersDialog(
     var warning by remember { mutableStateOf<String?>(null) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
         ) {
             Column(
@@ -375,7 +265,7 @@ private fun ChangeNumbersDialog(
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 val w = warning
                 if (w != null) {
-                    InfoCard(container = Color(0xFFFFEBB0)) {
+                    InfoCard(container = Lime) {
                         Text(w, fontWeight = FontWeight.SemiBold)
                         Text("Do you still want to use these numbers?")
                     }

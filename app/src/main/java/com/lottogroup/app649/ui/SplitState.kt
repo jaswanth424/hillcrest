@@ -163,8 +163,9 @@ class SplitState(
         if (c.set.isEmpty() && c.remove.isEmpty()) return
         syncing = true
         scope.launch {
-            runCatching { repo.syncDirectory(c) }
+            val saved = runCatching { repo.syncDirectory(c) }.isSuccess
             syncing = false
+            if (saved) syncDirectory() // someone may have been approved while this was being saved
         }
     }
 

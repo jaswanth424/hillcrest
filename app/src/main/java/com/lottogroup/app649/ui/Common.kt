@@ -1,5 +1,20 @@
 package com.lottogroup.app649.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Typography
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -44,7 +59,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
 import com.lottogroup.app649.R
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -55,58 +69,90 @@ import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-val Green = Color(0xFF0B6E4F)
-val Gold = Color(0xFFFFC83D)
 /** Top bar / court blue, matching the app icon and the court banner. */
 val Court = Color(0xFF1D4ED8)
+val Green = Color(0xFF15803D)
+val KitchenGreen = Color(0xFF16A34A)
+/** The one signal: lime = done or chosen, outlined = still waiting. */
+val Lime = Color(0xFFD4F04A)
+val Ink = Color(0xFF0B1F5C)
+val Soft = Color(0xFF4A5785)
+val Rule = Color(0xFFD5DCEF)
+val Tint = Color(0xFFEEF3FF)
 
 private val colors: ColorScheme = lightColorScheme(
-    primary = Green,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFCDEFE1),
-    onPrimaryContainer = Color(0xFF00281A),
-    secondary = Color(0xFF8A6A00),
-    secondaryContainer = Color(0xFFFFEBB0),
-    onSecondaryContainer = Color(0xFF2B2000),
-    background = Color(0xFFF7FAF8),
-    surface = Color(0xFFF7FAF8),
+    primary = Court, onPrimary = Color.White, primaryContainer = Lime, onPrimaryContainer = Ink,
+    secondary = Green, onSecondary = Color.White, secondaryContainer = Lime, onSecondaryContainer = Ink,
+    background = Color.White, onBackground = Ink, surface = Color.White, onSurface = Ink, onSurfaceVariant = Soft,
+    surfaceVariant = Tint, surfaceContainerLowest = Color.White, surfaceContainerLow = Color.White, surfaceContainer = Color.White,
+    surfaceContainerHigh = Color.White, surfaceContainerHighest = Tint, surfaceTint = Color.White,
+    outline = Color(0xFF7C88B0), outlineVariant = Rule, error = Color(0xFFB3261E), inverseSurface = Ink, inverseOnSurface = Color.White,
+)
+
+@OptIn(ExperimentalTextApi::class)
+private fun family(font: Int, vararg weights: Int) = FontFamily(weights.map {
+    Font(font, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
+})
+val BodyFont = family(R.font.sofia_sans, 400, 500, 700)
+/** Headings, amounts and the numbers on the balls. */
+val HeadFont = family(R.font.sofia_sans_extra_condensed, 800)
+
+private fun head(size: Int) = TextStyle(fontFamily = HeadFont, fontWeight = FontWeight.ExtraBold, fontSize = size.sp, lineHeight = (size * 1.05f).sp)
+private fun body(size: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(fontFamily = BodyFont, fontWeight = weight, fontSize = size.sp, lineHeight = (size * 1.42f).sp)
+private val type = Typography(
+    displayLarge = head(52), displayMedium = head(46), displaySmall = head(42),
+    headlineLarge = head(40), headlineMedium = head(38), headlineSmall = head(30),
+    titleLarge = head(28), titleMedium = body(18, FontWeight.Bold), titleSmall = body(16, FontWeight.Bold),
+    bodyLarge = body(17), bodyMedium = body(16), bodySmall = body(14),
+    labelLarge = body(16, FontWeight.Bold), labelMedium = body(14), labelSmall = body(13),
 )
 
 @Composable
-fun LottoTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = colors, content = content)
+fun LottoTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = colors, typography = type, content = content)
+
+// The app's buttons: same names and parameters as Material's, with the court look.
+@Composable
+fun Button(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, colors: ButtonColors = ButtonDefaults.buttonColors(), content: @Composable RowScope.() -> Unit) =
+    androidx.compose.material3.Button(onClick, modifier.heightIn(min = 48.dp), enabled, RoundedCornerShape(8.dp), colors, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), content = content)
+
+@Composable
+fun OutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, colors: ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = Ink), line: Color = Rule, content: @Composable RowScope.() -> Unit) =
+    androidx.compose.material3.OutlinedButton(onClick, modifier.heightIn(min = 48.dp), enabled, RoundedCornerShape(8.dp), colors, border = BorderStroke(2.dp, if (enabled) line else line.copy(alpha = .5f)), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), content = content)
 
 fun fmt(ts: Timestamp?): String =
     ts?.toDate()?.let { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(it) } ?: "—"
 
+/** "Thursday, December 17", or "just now" until the server has set the time. */
+fun day(ts: Timestamp?): String = ts?.toDate()?.let { SimpleDateFormat("EEEE, MMMM d", Locale.CANADA).format(it) } ?: "just now"
+
+/** A draw date (yyyy-MM-dd) in words. */
+fun drawDay(s: String): String = runCatching {
+    java.time.LocalDate.parse(s).format(java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.CANADA))
+}.getOrDefault(s)
+
 fun two(n: Int) = n.toString().padStart(2, '0')
 
+/** Lime with holes = picked or done, outlined = waiting, [muted] = earlier numbers. [plain] leaves the holes out on small balls. */
 @Composable
-fun Ball(n: Int, size: Dp = 34.dp, highlight: Boolean = false, muted: Boolean = false) {
-    val bg = when {
-        muted -> Color(0xFFE3E6E4)
-        highlight -> Gold
-        else -> Color.White
-    }
-    Box(
-        Modifier
-            .size(size)
-            .background(bg, CircleShape)
-            .border(2.dp, if (muted) Color(0xFFB8BDBA) else Green, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            two(n),
-            fontWeight = FontWeight.Bold,
-            fontSize = (size.value * 0.4f).sp,
-            color = if (muted) Color(0xFF6B716E) else Color(0xFF1A1C1B),
-        )
+fun Ball(n: Int, size: Dp = 36.dp, highlight: Boolean = false, muted: Boolean = false, plain: Boolean = false) {
+    val line = if (LocalContentColor.current == Color.White) Color.White else if (muted) Soft else Ink
+    val look = if (highlight) Modifier.background(Lime, CircleShape).drawBehind {
+        if (!plain) for (i in 0 until 10) {
+            val a = i * Math.PI / 5
+            val r = this.size.minDimension / 2 * .82f
+            drawCircle(Color(0xFF8DA81F), this.size.minDimension * .04f, Offset(center.x + r * kotlin.math.cos(a).toFloat(), center.y + r * kotlin.math.sin(a).toFloat()))
+        }
+    } else Modifier.border(if (muted || plain) 1.5.dp else 2.dp, line, CircleShape)
+    Box(Modifier.size(size).then(look), contentAlignment = Alignment.Center) {
+        val px = (size.value * (if (plain || muted) .6f else .54f)).sp
+        Text(two(n), style = TextStyle(fontFamily = HeadFont, fontWeight = FontWeight.ExtraBold, fontSize = px, lineHeight = px), color = if (highlight) Ink else line, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
-fun BallRow(numbers: List<Int>, size: Dp = 34.dp, highlight: Boolean = false, muted: Boolean = false) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        numbers.sorted().forEach { Ball(it, size, highlight, muted) }
+fun BallRow(numbers: List<Int>, size: Dp = 36.dp, highlight: Boolean = false, muted: Boolean = false, plain: Boolean = false, gap: Dp = 6.dp) {
+    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+        numbers.sorted().forEach { Ball(it, size, highlight, muted, plain) }
     }
 }
 
@@ -129,14 +175,14 @@ fun NumberPickerGrid(selected: Set<Int>, onChange: (Set<Int>) -> Unit, max: Int 
                         Box(
                             Modifier
                                 .size(cell)
-                                .background(if (on) Gold else Color.White, CircleShape)
-                                .border(1.5.dp, if (on) Green else Color(0xFFB8BDBA), CircleShape)
+                                .background(if (on) Lime else Color.White, CircleShape)
+                                .border(if (on) 2.dp else 1.dp, if (on) Ink else Rule, CircleShape)
                                 .clickable {
                                     onChange(if (on) selected - n else if (selected.size < max) selected + n else selected)
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(two(n), fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, fontSize = (cell.value * 0.38f).sp)
+                            Text(two(n), fontFamily = HeadFont, fontWeight = FontWeight.ExtraBold, fontSize = (cell.value * 0.5f).sp, lineHeight = (cell.value * 0.5f).sp)
                         }
                     }
                 }
@@ -146,28 +192,40 @@ fun NumberPickerGrid(selected: Set<Int>, onChange: (Set<Int>) -> Unit, max: Int 
     }
 }
 
+/** Title on a green band across the page, with optional lines and buttons below it. */
+@Composable
+fun PageBand(title: String, vararg lines: String, actions: (@Composable RowScope.() -> Unit)? = null) = CourtHeader {
+    CourtTitle(title)
+    lines.filter { it.isNotBlank() }.forEach { Text(it) }
+    if (actions != null) Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), content = actions)
+}
+
+/** One page: the blue top bar, then [band] (the title by default), then [content]. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Page(
     title: String,
     onBack: (() -> Unit)?,
     actions: @Composable () -> Unit = {},
-    logo: Boolean = false,
+    brand: String = "Lotto Group 6/49",
+    container: Color = Color.White,
+    band: (@Composable () -> Unit)? = { PageBand(title) },
     floating: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
     Scaffold(
+        containerColor = container,
         topBar = {
             TopAppBar(
                 title = {
-                    if (logo) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         AppLogo(36.dp)
                         Spacer(Modifier.size(10.dp))
                         Column {
-                            Text(title, fontWeight = FontWeight.Bold)
-                            Text("Hillcrest Pickleball", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = .85f))
+                            Text(brand, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 20.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Hillcrest Pickleball", style = MaterialTheme.typography.labelMedium.copy(lineHeight = 16.sp), color = Color.White)
                         }
-                    } else Text(title)
+                    }
                 },
                 navigationIcon = {
                     if (onBack != null) IconButton(onClick = onBack) {
@@ -185,36 +243,42 @@ fun Page(
     ) { pad ->
         LazyColumn(
             Modifier.fillMaxSize().padding(pad).imePadding(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (band == null) 12.dp else 0.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content,
-        )
+        ) {
+            if (band != null) item(key = "band") { band() }
+            content()
+        }
     }
 }
 
 @Composable
 fun InfoCard(onClick: (() -> Unit)? = null, container: Color? = null, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(6.dp)
     Card(
-        modifier = Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it },
-        shape = RoundedCornerShape(14.dp),
-        colors = if (container != null) CardDefaults.cardColors(containerColor = container) else CardDefaults.cardColors(),
+        modifier = Modifier.fillMaxWidth().clip(shape).let { if (onClick != null) it.clickable(onClick = onClick) else it },
+        shape = shape,
+        border = if (container == null) BorderStroke(1.dp, Rule) else null,
+        colors = CardDefaults.cardColors(containerColor = container ?: Color.White, contentColor = Ink),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }
 }
 
+/** A small state label. White ones are outlined: still waiting. */
 @Composable
-fun Chip(text: String, color: Color = MaterialTheme.colorScheme.primaryContainer) {
+fun Chip(text: String, color: Color = Tint) {
+    val shape = RoundedCornerShape(4.dp)
     Text(
         text,
-        Modifier.background(color, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 3.dp),
-        style = MaterialTheme.typography.labelMedium,
+        Modifier.background(color, shape).border(1.5.dp, if (color == Color.White) Ink else Color.Transparent, shape).padding(horizontal = 10.dp, vertical = 3.dp),
+        style = MaterialTheme.typography.labelMedium, color = Ink,
     )
 }
 
 @Composable
 fun SectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+    Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 10.dp))
 }
 
 @Composable
@@ -234,14 +298,14 @@ fun AppLogo(size: Dp) {
     )
 }
 
-/** Court banner: four players in a game and two waiting their turn (Home and sign-in). */
+/** Court banner: four players in a game and two waiting their turn (sign-in). */
 @Composable
 fun CourtBanner(modifier: Modifier = Modifier) {
     Image(
         painterResource(R.drawable.court_banner),
         contentDescription = "Pickleball court: four players in a game, two more waiting their turn",
         contentScale = ContentScale.Crop,
-        modifier = modifier.fillMaxWidth().aspectRatio(640f / 220f).clip(RoundedCornerShape(14.dp)),
+        modifier = modifier.fillMaxWidth().aspectRatio(640f / 220f),
     )
 }
 

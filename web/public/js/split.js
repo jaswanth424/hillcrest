@@ -10,7 +10,7 @@ import {
 import {
   SHOPS, CURRENCIES, MAX_NAME, codeFrom, splitId, parseCode, toCents, initials, calc as calcShares, rankPeople,
   directoryChanges, shopFromReceipt, parseReceipt,
-} from "./splitlogic.js?v=16";
+} from "./splitlogic.js?v=17";
 
 const QR_LIB = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js";
 const SCAN_LIB = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
@@ -46,12 +46,12 @@ const ic = (n, s = 18) => {
 };
 const norm = (t) => String(t || "").trim().toLowerCase();
 const randomBytes = (n) => crypto.getRandomValues(new Uint8Array(n));
-const money = (c, cur) => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur || "CAD" }).format(c / 100); } catch { return (c / 100).toFixed(2); } };
+const money = (c, cur) => { try { return new Intl.NumberFormat("en-CA", { style: "currency", currency: cur || "CAD" }).format(c / 100); } catch { return (c / 100).toFixed(2); } };
 const fmtWhen = (b) => {
   const d = new Date(`${b.date}T${b.time || "00:00"}`);
   if (isNaN(d)) return `${b.date || ""} ${b.time || ""}`.trim();
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })
-    + (b.time ? " · " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "");
+    + (b.time ? ", " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "");
 };
 const sumBy = (map) => Object.entries(map).filter(([, v]) => v > 0).map(([cur, v]) => money(v, cur)).join(" + ") || money(0, "CAD");
 const chip = (t, k) => h("span", { class: "chip" + (k ? " " + k : "") }, t);
@@ -148,12 +148,15 @@ export function initSplit(ctx) {
     const c = directoryChanges(S.users, [...S.members.values()]);
     if (!c.set.length && !c.remove.length) return;
     syncing = true;
+    let saved = false;
     try {
       const b = writeBatch(db);
       c.set.slice(0, 200).forEach((m) => b.set(doc(db, "members", m.id), { name: m.name, addedAt: Date.now() }));
       c.remove.slice(0, 200).forEach((id) => b.delete(doc(db, "members", id)));
       await b.commit();
+      saved = true;
     } catch (e) { console.warn("Directory:", e); } finally { syncing = false; }
+    if (saved) syncDirectory(); // someone may have been approved while this was being saved
   }
   function onUsers(users) { if (S.me && users.length) { S.users = users; syncDirectory(); } }
 
@@ -284,41 +287,47 @@ export function initSplit(ctx) {
     else root.replaceChildren(viewHome());
   }
 
-  function viewHome() {
-    const me = S.me.uid;
-    const ids = [...S.mine].filter(calc).sort((a, b) => S.bills.get(b).createdAt - S.bills.get(a).createdAt);
-    const owe = {}, owed = {}, todo = toConfirm();
-    ids.forEach((id) => {
-      const c = calc(id), cur = c.bill.currency;
-      if (c.bill.payerId === me) owed[cur] = (owed[cur] || 0) + c.outstanding;
+  /** What I owe and what I'm owed, per currency. */
+  function sums() {
+    const owe = {}, owed = {};
+    if (S.me) [...S.mine].forEach((id) => {
+      const c = calc(id); if (!c) return;
+      const cur = c.bill.currency;
+      if (c.bill.payerId === S.me.uid) owed[cur] = (owed[cur] || 0) + c.outstanding;
       else { const m = mineOf(c); if (m && m.s.status !== "settled") owe[cur] = (owe[cur] || 0) + m.share; }
     });
-    const el = h("div", {},
-      h("div", { class: "row between" }, h("h1", {}, "SplitBill"), h("button", { class: "btn", onclick: () => go("new") }, ic("plus", 16), "New split")),
-      h("div", { class: "tiles" }, h("div", { class: "tile" }, h("span", { class: "muted small" }, "You owe"), h("b", {}, sumBy(owe))), h("div", { class: "tile" }, h("span", { class: "muted small" }, "Owed to you"), h("b", {}, sumBy(owed)))));
-    if (todo.length) {
-      el.append(h("h2", {}, "Needs your action"));
-      todo.forEach(({ c, m }) => el.append(h("div", { class: "card mine" },
-        h("div", { class: "row" }, avatar(m.s.name, m.s.uid), h("div", { class: "grow" }, h("b", {}, m.s.name), " says they paid you ", h("b", {}, money(m.share, c.bill.currency)), h("div", { class: "muted small" }, c.bill.shop + " · " + fmtWhen(c.bill)))),
-        h("div", { class: "row acts" }, h("button", { class: "btn sm", onclick: () => A.confirm(m.s) }, ic("check", 16), "Accept"), h("button", { class: "btn sm outline", onclick: () => A.decline(m.s) }, "Not received"), h("button", { class: "btn sm link", onclick: () => go("bill/" + c.bill.code) }, "Open")))));
-    }
-    el.append(h("div", { class: "row between" }, h("h2", {}, "Your splits"), h("button", { class: "btn sm outline", onclick: () => go("join") }, ic("scan", 16), "Join with code")));
+    return { owe: sumBy(owe), owed: sumBy(owed) };
+  }
+  // Lime = paid, outlined = still waiting.
+  const dots = (on, of) => of > 0 && of <= 10 && h("span", { class: "dots", "aria-hidden": "true" }, Array.from({ length: of }, (_, i) => h("i", { class: "dot" + (i < on ? " on" : "") })));
+
+  function viewHome() {
+    const me = S.me.uid, sum = sums(), todo = toConfirm();
+    const ids = [...S.mine].filter(calc).sort((a, b) => S.bills.get(b).createdAt - S.bills.get(a).createdAt);
+    const amount = (t) => h("b", { class: "big" + (t.length > 9 ? " long" : "") }, t);
+    const paper = h("div", { class: "paper" });
+    const el = h("div", {}, h("section", { class: "court" }, h("div", { class: "court-in wide" }, h("h1", {}, "SplitBill"),
+      h("div", { class: "score" }, h("div", {}, "You owe", amount(sum.owe)), h("i"), h("div", {}, "You're owed", amount(sum.owed))),
+      h("div", { class: "acts" }, h("button", { class: "btn lime", onclick: () => go("new") }, "New split"), h("button", { class: "btn", onclick: () => go("join") }, "Join with code")))), paper);
+    todo.forEach(({ c, m }) => paper.append(h("div", { class: "ask" },
+      h("p", {}, h("b", {}, `${m.s.name} says they paid you ${money(m.share, c.bill.currency)}`), `${c.bill.shop}, ${fmtWhen(c.bill)}`),
+      h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => A.confirm(m.s) }, "Accept payment"), h("button", { class: "btn outline", onclick: () => A.decline(m.s) }, "Not received")))));
+    paper.append(h("h2", {}, "Your splits"));
     if (!ids.length) {
-      el.append(S.ready && [...S.mine].every((id) => ["missing", "error"].includes(S.lookup[id]))
-        ? h("div", { class: "card center" }, h("b", {}, "No splits yet"), h("p", { class: "muted" }, "Start one after you pay at the counter, or join a friend's split with their QR code."))
+      paper.append(S.ready && [...S.mine].every((id) => ["missing", "error"].includes(S.lookup[id]))
+        ? h("p", { class: "muted" }, "No splits yet. Start one after you pay at the counter, or join a friend's split with their QR code.")
         : h("p", { class: "muted" }, "Loading…"));
+      return el;
     }
-    ids.forEach((id) => {
-      const c = calc(id), b = c.bill, isP = b.payerId === me, mm = mineOf(c);
-      const foot = isP ? `You paid · ${c.settled.length} of ${c.guests.length} friends settled`
-        : mm?.s.status === "settled" ? `Settled with ${payerName(c)}` : `${payerName(c)} paid · You owe ${money(mm?.share || 0, b.currency)}`;
-      const [t, k] = isP ? (c.guests.length && c.settled.length === c.guests.length ? ["All settled", "ok"] : [b.locked ? "Collecting" : "Open", "warn"])
-        : mm?.s.status === "settled" ? ["Settled", "ok"] : mm?.s.status === "requested" ? ["Awaiting confirm", "warn"] : b.locked ? ["You owe", "bad"] : ["Open", ""];
-      el.append(h("button", { class: "card billcard", onclick: () => go("bill/" + id) },
-        h("div", { class: "row between" }, h("b", { class: "grow" }, b.shop), chip(t, k)), h("div", { class: "muted small" }, [b.location, fmtWhen(b)].filter(Boolean).join(" · ")),
-        h("div", { class: "row between acts" }, h("div", { class: "avs" }, c.members.slice(0, 5).map((m) => avatar(m.s.name, m.s.uid)), c.members.length > 5 && h("div", { class: "av more" }, "+" + (c.members.length - 5))), h("b", {}, money(b.totalCents, b.currency))),
-        h("div", { class: "muted small" }, foot)));
-    });
+    paper.append(h("div", { class: "rows" }, ids.map((id) => {
+      const c = calc(id), b = c.bill, isP = b.payerId === me, mm = mineOf(c), paid = c.settled.length, of = c.guests.length;
+      const [side, amt] = isP ? (!b.locked ? ["Still open", b.totalCents] : c.outstanding > 0 ? ["You're owed", c.outstanding] : ["Settled", b.totalCents])
+        : [mm?.s.status === "settled" ? "Settled" : mm?.s.status === "requested" ? "Being checked" : b.locked ? "You owe" : "Your share so far", mm?.share || 0];
+      return h("button", { class: "billrow", onclick: () => go("bill/" + id) },
+        h("div", {}, h("b", {}, b.shop), h("div", { class: "muted" }, `${fmtWhen(b)}, ${isP ? "you" : payerName(c)} paid ${money(b.totalCents, b.currency)}`),
+          h("div", {}, b.locked ? [dots(paid, of), of && paid === of ? "Everyone paid" : `${paid} of ${of} paid`] : `${c.members.length} ${c.members.length === 1 ? "person" : "people"} so far`)),
+        h("div", { class: "amt" }, h("span", { class: "muted" }, side), h("b", { class: "big" }, money(amt, b.currency))));
+    })));
     return el;
   }
 
@@ -435,7 +444,7 @@ export function initSplit(ctx) {
       } catch (e) { console.error(e); toast("Could not create the split. Check your connection and try again."); create.disabled = false; }
     } }, "Create split");
     const cur = h("select", { id: "f-cur", onchange: (e) => { d.currency = e.target.value; } }, CURRENCIES.map((c) => h("option", { value: c, selected: c === d.currency }, c)));
-    const el = h("div", { class: "stack" }, h("h1", {}, "New split"),
+    const el = h("div", { class: "stack" }, h("h1", { class: "band" }, "New split"),
       h("label", { class: "drop" }, fileIn, ic("up", 22), h("div", {}, h("b", {}, "Scan or upload the bill photo")), msg),
       h("div", { class: "card stack" }, h("div", {}, h("label", { class: "lbl", for: "f-pick" }, "Coffee shop"), shopSel, shopAddr), shopOwn,
         h("div", { class: "grid2" }, f("f-date", "Date", "date", "date"), f("f-time", "Time", "time", "time")),
@@ -461,7 +470,7 @@ export function initSplit(ctx) {
   const inviteLink = (code) => `${location.origin}${location.pathname}#/split/join/${code}`;
 
   function buildBill(code) {
-    sk = { code, head: h("div"), qr: h("div"), mem: h("div"), adm: h("div", { class: "stack" }) };
+    sk = { code, head: h("div", { class: "bleed" }), qr: h("div"), mem: h("div"), adm: h("div", { class: "stack" }) };
     const onBill = (id) => (S.entries.get(code) || []).find((s) => s.uid === id);
     sk.add = h("div", { class: "card", hidden: true }, h("label", { class: "lbl", for: "fname" }, "Add friends"),
       peoplePicker("fname", onBill, (p, on) => { if (on) A.addPerson(code, p); else { const s = onBill(p.id); if (s) A.remove(s); } }));
@@ -481,19 +490,20 @@ export function initSplit(ctx) {
     const code = sk.code, c = calc(code);
     if (!c) {
       const st = S.lookup[code];
-      sk.head.replaceChildren(h("div", { class: "card muted" }, st === "missing" ? "This split does not exist (any more). Check the code." : st === "error" ? "This split can't be loaded right now." : "Loading…"));
+      sk.head.replaceChildren(h("section", { class: "court" }, h("div", { class: "court-in" }, h("h1", {}, "Split"), h("p", {}, st === "missing" ? "This split does not exist (any more). Check the code." : st === "error" ? "This split can't be loaded right now." : "Loading…"))));
       drawQr(code, false); sk.mem.replaceChildren(); sk.adm.replaceChildren(); sk.admKey = null; sk.add.hidden = true;
       return;
     }
     const b = c.bill, isP = b.payerId === S.me.uid;
     if (!isP && !mineOf(c) && S.pendingJoin !== code) { replace("join/" + code); return; }
-    const pct = c.guests.length ? Math.round(100 * c.settled.length / c.guests.length) : 0, low = Math.min(...c.members.map((m) => m.share));
-    sk.head.replaceChildren(h("div", { class: "card" }, h("div", { class: "row between" }, h("h1", { class: "grow" }, b.shop), chip(b.locked ? "Split final" : "Open", b.locked ? "ok" : "warn")),
-      b.location && h("div", { class: "muted" }, ic("pin", 14), " ", b.location), h("div", { class: "muted" }, fmtWhen(b)), h("div", { class: "total" }, money(b.totalCents, b.currency)),
-      h("div", { class: "muted" }, "Paid by ", h("b", {}, payerName(c)), ` · ${c.members.length} ${c.members.length === 1 ? "person" : "people"} · each ${c.members.some((m) => m.share !== low) ? "≈ " : ""}${money(low, b.currency)}`),
-      c.guests.length > 0 && h("div", {}, h("div", { class: "bar" }, h("i", { style: `width:${pct}%` })), h("div", { class: "muted small" }, `${c.settled.length} of ${c.guests.length} friends settled · ${money(c.outstanding, b.currency)} still owed`))));
+    const low = Math.min(...c.members.map((m) => m.share));
+    const each = money(low, b.currency), n = c.members.length;
+    sk.head.replaceChildren(h("section", { class: "court" }, h("div", { class: "court-in" }, h("h1", {}, b.shop),
+      h("p", {}, [b.location, fmtWhen(b)].filter(Boolean).join(", ")), h("div", { class: "big total" }, money(b.totalCents, b.currency)),
+      h("p", {}, `Paid by ${payerName(c)}. ${n === 1 ? "1 person so far." : `${n} people, ${c.members.some((m) => m.share !== low) ? "about " : ""}${each} each.`}`),
+      h("p", {}, b.locked ? [dots(c.settled.length, c.guests.length), `${c.settled.length} of ${c.guests.length} paid, ${money(c.outstanding, b.currency)} still owed`] : "Still open. Amounts can change until the payer finalizes."))));
     drawQr(code, isP && !b.locked);
-    sk.mem.replaceChildren(h("h2", {}, "Who attended"), h("div", { class: "card" }, c.members.map((m) => memberRow(c, m, isP))));
+    sk.mem.replaceChildren(h("h2", {}, "Who was there"), h("div", { class: "rows" }, c.members.map((m) => memberRow(c, m, isP))));
     sk.add.hidden = !(isP && !b.locked);
     const key = isP ? `${b.locked}:${c.guests.some((m) => m.s.status !== "owes")}` : "";
     if (sk.admKey === key) return; // leave a half-confirmed Delete button alone
@@ -515,7 +525,7 @@ export function initSplit(ctx) {
   function memberRow(c, m, isP) {
     const s = m.s, b = c.bill, isMe = s.uid === S.me.uid, acts = [];
     let st;
-    if (s.role === "payer") st = chip("Paid the bill", "");
+    if (s.role === "payer") st = chip("Paid the bill", "ok");
     else if (s.status === "settled") st = chip("Settled", "ok");
     else if (s.status === "requested") st = chip(isP ? "Says paid" : "Awaiting confirm", "warn");
     else if (s.declinedAt) st = chip("Not confirmed", "bad");
@@ -538,7 +548,7 @@ export function initSplit(ctx) {
   function stopScan() { if (stopCam) { stopCam(); stopCam = null; } }
   function viewJoin(code) {
     if (code) {
-      const c = calc(code), el = h("div", { class: "stack" }, h("h1", {}, "Join a split"));
+      const c = calc(code), el = h("div", { class: "stack" }, h("h1", { class: "band" }, "Join a split"));
       if (!c) {
         const st = S.lookup[code];
         el.append(h("div", { class: "card muted" }, st === "missing" ? `No split found for code ${code}.` : st === "error" ? "That split can't be loaded right now." : `Looking up ${code}…`), h("button", { class: "btn outline", onclick: () => replace("join") }, "Try another code"));
@@ -592,9 +602,14 @@ export function initSplit(ctx) {
         if (r) find(r.data); else toast("No QR code found in that photo.");
       } catch { toast("Could not read that image."); } finally { URL.revokeObjectURL(u); }
     } });
-    return h("div", { class: "stack" }, h("h1", {}, "Join a split"), h("div", { class: "card stack" }, camBtn, video, vmsg, h("label", { class: "btn outline block" }, up, ic("up", 16), "Upload a photo of the QR")),
+    return h("div", { class: "stack" }, h("h1", { class: "band" }, "Join a split"), h("div", { class: "card stack" }, camBtn, video, vmsg, h("label", { class: "btn outline block" }, up, ic("up", 16), "Upload a photo of the QR")),
       h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); find(inp.value); } }, h("label", { class: "lbl", for: "jc" }, "Or type the 6-character code"), h("div", { class: "row nowrap" }, inp, h("button", { class: "btn", type: "submit" }, "Find"))));
   }
 
-  return { start, stop, onUsers, render, leave, pendingCount: () => (S.me ? toConfirm().length : 0) };
+  return {
+    start, stop, onUsers, render, leave,
+    /** For Home: what I owe and am owed, and payments waiting for my OK. */
+    totals: sums,
+    toConfirm: () => (S.me ? toConfirm().map(({ c, m }) => ({ code: c.bill.code, name: m.s.name, amount: money(m.share, c.bill.currency), shop: c.bill.shop, when: fmtWhen(c.bill) })) : []),
+  };
 }

@@ -1,5 +1,7 @@
 package com.lottogroup.app649.ui
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
@@ -22,7 +23,6 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -54,21 +54,22 @@ import java.util.Locale
 import java.util.TimeZone
 
 private fun statusColor(s: String) = when (s) {
-    Status.APPROVED -> Color(0xFFCDEFE1)
-    Status.REJECTED -> Color(0xFFFFD9D6)
-    else -> Color(0xFFFFEBB0)
+    Status.APPROVED -> Lime
+    Status.REJECTED -> Color(0xFFFFE1DE)
+    else -> Color.White
 }
 
 // ---------------- Users ----------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UsersScreen(vm: AppViewModel, onBack: () -> Unit) {
     val users by vm.users.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(Status.PENDING) }
     val shown = if (filter == "all") users else users.filter { it.status == filter }
-    Page("Users & approvals", onBack) {
+    Page("Users and approvals", onBack) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(Status.PENDING to "Pending", Status.APPROVED to "Approved", Status.REJECTED to "Rejected", "all" to "All").forEach { (k, label) ->
                     val n = if (k == "all") users.size else users.count { it.status == k }
                     FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text("$label ($n)") })
@@ -93,6 +94,7 @@ fun UsersScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UserDetailScreen(vm: AppViewModel, me: AppUser, uid: String, onBack: () -> Unit) {
     val users by vm.users.collectAsStateWithLifecycle()
@@ -110,18 +112,13 @@ fun UserDetailScreen(vm: AppViewModel, me: AppUser, uid: String, onBack: () -> U
         },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
     )
-    Page(u?.name ?: "User", onBack) {
+    Page("User", onBack, band = {
+        if (u == null) PageBand("User")
+        else PageBand(u.name, listOf(u.email, u.phone).filter { it.isNotBlank() }.joinToString(", "), "Registered ${fmt(u.createdAt)}")
+    }) {
         if (u == null) { item { Muted("User not found.") }; return@Page }
-        item {
-            InfoCard {
-                Text(u.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(u.email)
-                if (u.phone.isNotBlank()) Text(u.phone)
-                Muted("Registered ${fmt(u.createdAt)}")
-                Chip(u.status.replaceFirstChar { it.uppercase() }, statusColor(u.status))
-            }
-        }
         item { SectionTitle("Registration") }
+        item { Chip(u.status.replaceFirstChar { it.uppercase() }, statusColor(u.status)) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (u.status != Status.APPROVED) Button(onClick = { vm.setStatus(u, Status.APPROVED) }) { Text("Approve") }
@@ -145,7 +142,7 @@ fun UserDetailScreen(vm: AppViewModel, me: AppUser, uid: String, onBack: () -> U
         }
         item { SectionTitle("Role") }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Roles.all.forEach { r ->
                     FilterChip(
                         selected = u.role == r,
@@ -177,14 +174,14 @@ fun UserDetailScreen(vm: AppViewModel, me: AppUser, uid: String, onBack: () -> U
 @Composable
 fun GroupsScreen(vm: AppViewModel, onBack: () -> Unit) {
     val groups by vm.groups.collectAsStateWithLifecycle()
-    Page("Lottery groups", onBack, floating = {
+    Page("Groups", onBack, floating = {
         FloatingActionButton(onClick = { vm.go(Screen.GroupEdit(null)) }) { Icon(Icons.Filled.Add, "New group") }
     }) {
         if (groups.isEmpty()) item { Muted("No groups yet. Tap + to create one.") }
         items(groups, key = { it.id }) { g ->
             InfoCard(onClick = { vm.go(Screen.GroupDetail(g.id)) }) {
                 Text(g.name, style = MaterialTheme.typography.titleMedium)
-                Muted("${g.memberIds.size} members · created ${fmt(g.createdAt)}")
+                Muted("${g.memberIds.size} members, created ${day(g.createdAt)}")
             }
         }
     }
@@ -216,7 +213,7 @@ fun GroupEditScreen(vm: AppViewModel, groupId: String?, onBack: () -> Unit) {
                 Checkbox(checked = u.uid in members, onCheckedChange = { members = if (it) members + u.uid else members - u.uid })
                 Column(Modifier.weight(1f)) {
                     Text(u.name)
-                    Muted("${u.email} · ${Roles.label(u.role)}")
+                    Muted("${u.email}, ${Roles.label(u.role)}")
                 }
             }
         }
@@ -252,7 +249,7 @@ fun WinningScreen(vm: AppViewModel, me: AppUser, onBack: () -> Unit) {
     val lot = vm.winningLottery
     val records = all.filter { it.lottery == lot.id }
     val ball = if (lot.pick > 6) 26.dp else 30.dp
-    Page("Winning numbers history", onBack, floating = {
+    Page("Past winning numbers", onBack, floating = {
         if (me.isAdmin) FloatingActionButton(onClick = { vm.go(Screen.WinningEdit(null)) }) { Icon(Icons.Filled.Add, "Add draw") }
     }) {
         item { LotteryChoice(lot) { vm.winningLottery = it } }
@@ -260,13 +257,13 @@ fun WinningScreen(vm: AppViewModel, me: AppUser, onBack: () -> Unit) {
         if (me.isAdmin) item { CsvImportCard(vm, lot) }
         items(records, key = { it.id }) { r ->
             InfoCard(onClick = if (me.isAdmin) ({ vm.go(Screen.WinningEdit(r.id)) }) else null) {
-                Text(r.drawDate, style = MaterialTheme.typography.titleMedium)
+                Text(drawDay(r.drawDate), style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     BallRow(r.numbers, size = ball)
-                    Text("+")
-                    Ball(r.bonus, size = ball, highlight = true)
+                    Text("and bonus", maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodySmall)
+                    Ball(r.bonus, size = ball)
                 }
-                Muted(listOfNotNull(r.goldenBall.takeIf { it.isNotEmpty() }?.let { "Golden Ball $it" }, "Encore ${r.encore}").joinToString(" · "))
+                Muted(listOfNotNull(r.goldenBall.takeIf { it.isNotEmpty() }?.let { "Golden Ball $it" }, "Encore ${r.encore}").joinToString(", "))
                 if (r.maxMillions.isNotEmpty()) {
                     Muted("MAXMILLIONS: ${r.maxMillions.size} set${if (r.maxMillions.size == 1) "" else "s"}")
                     r.maxMillions.forEach { BallRow(it, size = 22.dp, muted = true) }
@@ -390,7 +387,7 @@ fun GenerateScreen(vm: AppViewModel, onBack: () -> Unit) {
     val lot = vm.draftLottery
     var confirmPublish by remember { mutableStateOf(false) }
 
-    Page("Generate & publish", onBack) {
+    Page("Generate numbers", onBack) {
         if (draft == null) {
             item {
                 SectionTitle("1. Choose the lottery")
@@ -434,8 +431,8 @@ fun GenerateScreen(vm: AppViewModel, onBack: () -> Unit) {
             }
         } else {
             item {
-                InfoCard(container = MaterialTheme.colorScheme.secondaryContainer) {
-                    Text("Review — ${selected?.name ?: ""} · ${lot.name}", style = MaterialTheme.typography.titleMedium)
+                InfoCard(container = Lime) {
+                    Text("Review: ${selected?.name ?: ""}, ${lot.name}", style = MaterialTheme.typography.titleMedium)
                     Muted("Not sent yet. Members see these after you send them for review.")
                 }
             }
@@ -481,7 +478,7 @@ fun AuditScreen(vm: AppViewModel, onBack: () -> Unit) {
         items(entries, key = { it.id }) { e ->
             InfoCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(e.action.replace('_', ' '), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                    Text(e.action.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                     Muted(fmt(e.at))
                 }
                 Text(e.details)

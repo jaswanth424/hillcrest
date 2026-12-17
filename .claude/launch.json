@@ -24,6 +24,19 @@
       ],
       "port": 5180,
       "url": "http://localhost:5180"
+    },
+    {
+      "name": "design",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "5190",
+        "--bind",
+        "127.0.0.1"
+      ],
+      "port": 5190,
+      "url": "http://localhost:5190"
     }
   ]
 }

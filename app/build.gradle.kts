@@ -18,8 +18,8 @@ android {
         applicationId = "com.lottogroup.app649"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         val adminEmail = (project.findProperty("ADMIN_EMAIL") as String?) ?: "admin@example.com"
         buildConfigField("String", "ADMIN_EMAIL", "\"$adminEmail\"")
         buildConfigField("boolean", "USE_EMULATOR", "false")

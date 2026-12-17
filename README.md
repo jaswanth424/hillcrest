@@ -56,7 +56,7 @@ each member gets a notification **showing their own numbers** (for example
 - **Android:** instantly while the app is open; when it's closed, a background check runs about
   every 15 minutes (Android may wait longer to save battery). With Cloud Functions deployed (Blaze
   plan) the notification arrives instantly even when the app is closed.
-- **Web:** tap **Turn on notifications** on Home. The browser then shows the notification while the
+- **Web:** tap **Turn on notifications** on the Lottery page. The browser then shows the notification while the
   site is open in any tab (a background tab is enough).
 
 No notifications are stored in Firebase; a push that can't be delivered expires after 3 days.
@@ -65,7 +65,8 @@ No notifications are stored in Firebase; a push that can't be delivered expires 
 
 ### Home: Lottery and SplitBill
 
-Home has two buttons. **Lottery** opens everything about Lotto 6/49 and Lotto Max. **SplitBill**
+Home is a pickleball court with one app on each side of the net, and a **Next up** list of what is
+waiting for you (numbers to lock in, payments to check, people to approve). **Lottery** opens everything about Lotto 6/49 and Lotto Max. **SplitBill**
 (formerly the separate "Bean Split" app) splits a coffee shop bill. Both use the same sign-in, users
 and approvals.
 
@@ -83,7 +84,7 @@ and approvals.
 The payer can also mark someone as paid, undo, reopen a split nobody has paid yet, or delete it.
 
 ### Lotto 6/49 and Lotto Max
-Each round of numbers is for one lottery, chosen on **Generate & publish** (step 1):
+Each round of numbers is for one lottery, chosen on **Generate numbers** (step 1):
 
 | | Lotto 6/49 | Lotto Max |
 |---|---|---|
@@ -95,7 +96,7 @@ Each round of numbers is for one lottery, chosen on **Generate & publish** (step
 Every rule is the same for both: unique combinations, never a past winning combination (for Lotto Max
 that includes MAXMILLIONS sets) or one from an earlier final round, the review round, lock-in and
 final publication. Publications show which lottery they're for, and so do the notifications
-("Your numbers for Hillcrest · Lotto Max"). **Winning numbers history** has a Lotto 6/49 / Lotto Max
+("Your numbers for Hillcrest · Lotto Max"). **Past winning numbers** has a Lotto 6/49 / Lotto Max
 choice at the top; adding a draw, scanning a photo and importing a CSV all work for the lottery chosen
 there. Everything saved before Lotto Max was added counts as Lotto 6/49.
 
@@ -107,16 +108,20 @@ Picks), so the app gives each member that one chosen line.
 | Roles: Admin / Trusted / Guest, registration → pending → approve/reject (2, 3) | `ui/AdminScreens.kt` → Users, `firestore.rules` |
 | Trusted-user permissions set by the admin (2.2) | User detail → *Trusted-user permissions* |
 | Groups: create, name, add/remove approved members, several groups (4) | Lottery groups |
-| Winning numbers: date, 6 numbers, bonus, Golden Ball `XXXXXXXX-XX`, 7-digit Encore (5) | Winning numbers history |
+| Winning numbers: date, 6 numbers, bonus, Golden Ball `XXXXXXXX-XX`, 7-digit Encore (5) | Past winning numbers |
 | Number generation rules 1–5 and the clarifications in section 12 | `domain/NumberGenerator.kt` (unit-tested) |
-| Review round → lock-in → final publication, history, view per member (7, 9) | Generate & publish, Publication detail |
+| Review round → lock-in → final publication, history, view per member (7, 9) | Generate numbers, Publication detail |
 | Push to group members only, after the publication is saved; tap opens it (8, 10) | `functions/index.js`, `push/LottoMessagingService.kt` |
 | Audit trail (9) | Audit trail screen, `auditLog` collection |
 
 ### Look: app icon and court banner
 Both apps use the pickleball-court icon (a green court with a "49" ball on blue) as the Android
 launcher icon and the website's tab icon, and a blue top bar with "Lotto Group 6/49 /
-Hillcrest Pickleball". The sign-in page and Home show a court banner: four players in a game and two
+Hillcrest Pickleball". Every page uses the court's colours and Sofia Sans type
+(bundled in the Android app with its licence, loaded from Google Fonts on the website). Lime means
+done; an outline means still waiting. **Your numbers** shows your own numbers large and everyone
+else's small below; an admin taps a name to lock in for that person or release their lock. The
+sign-in page shows a court banner: four players in a game and two
 more waiting on the "NEXT UP" bench. Computers get a wide banner; phones and the Android app get a
 compact one that still shows all six players. Source drawings and earlier options are in
 `design/icons/` and `design/banner/`; the files the apps use are `web/public/img/` and
@@ -137,7 +142,7 @@ ignored), the bonus (after "+" or next to "Bonus"), the Gold Ball and the Encore
 can't read is left for the admin to type. Manual entry works as before.
 
 ### Importing past draws from a CSV file
-On **Winning numbers history**, an admin can choose **Import CSV** to add many past draws at once.
+On **Past winning numbers**, an admin can choose **Import CSV** to add many past draws at once.
 One draw per line, 10 columns (a header line is optional). The import is for the lottery chosen at
 the top of the page:
 
@@ -156,7 +161,7 @@ taps **Import**. Rules are the same as typing a draw by hand. `data/lotto649-olg
 holds every draw OLG's past-results page offered (its last 12 months: 107 draws).
 
 ### Who can see past winning numbers
-Every approved user (admin, trusted or guest) can open **Winning numbers history**. Only admins
+Every approved user (admin, trusted or guest) can open **Past winning numbers**. Only admins
 can add, edit or import draws.
 
 ### One device at a time
@@ -178,7 +183,7 @@ sign-in account. Without it, delete it by hand in **Authentication → Users** i
    change is visible to the rest of the group straight away.
 3. Each member then **locks in** their numbers, changed or not. After that they can't change them.
 4. An admin can **release** a member's lock so they can change again, or lock in on a member's behalf.
-5. When every member has locked in, the admin clicks **Lock & publish final numbers** (status
+5. When every member has locked in, the admin clicks **Publish final numbers** (status
    `final`). Nobody can change them after that.
 
 A member can pick any 6 numbers, as long as no other member of the round has the same

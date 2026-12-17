@@ -18,11 +18,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -58,7 +56,7 @@ fun AppRoot(vm: AppViewModel) {
 
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0)) { pad ->
       Column(Modifier.fillMaxSize().padding(pad)) {
-        // Android 15+ draws edge-to-edge: paint the status bar area green so its white icons stay readable.
+        // Android 15+ draws edge-to-edge: paint the status bar area blue so its white icons stay readable.
         Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Court))
         Box(Modifier.fillMaxWidth().weight(1f).consumeWindowInsets(WindowInsets.statusBars)) {
             when (val s = session) {
@@ -166,13 +164,11 @@ private fun AuthScreen(vm: AppViewModel) {
     var showConfirm by remember { mutableStateOf(false) }
 
     Column(
-        Modifier.fillMaxSize().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        Modifier.fillMaxSize().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()),
     ) {
-        VSpace(24.dp)
-        CourtBanner()
-        Text("Lotto Group 6/49", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Court)
+      Box(Modifier.fillMaxWidth().background(Court).padding(top = 12.dp)) { CourtBanner() }
+      Column(Modifier.padding(horizontal = 16.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Lotto Group 6/49", style = MaterialTheme.typography.headlineLarge)
         Muted(if (registering) "Create an account. An administrator will approve it." else "Sign in to see your group's numbers.")
         if (vm.signedOutElsewhere) {
             InfoCard {
@@ -230,8 +226,8 @@ private fun AuthScreen(vm: AppViewModel) {
             "For group organisation and entertainment only. Avoiding past winning combinations does not change the odds of any future draw.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
         )
+      }
     }
 }
 

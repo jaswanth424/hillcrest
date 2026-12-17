@@ -1,5 +1,9 @@
 package com.lottogroup.app649.ui
 
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.text.format.DateFormat
@@ -15,7 +19,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
@@ -24,11 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -36,10 +37,8 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,15 +84,15 @@ import java.util.Currency
 /** Web address used in QR codes, so a friend without the app can still join in a browser. */
 private const val WEB_JOIN = "https://lottogroup649-76726.web.app/#/split/join/"
 
-private val OkBg = Color(0xFFCDEFE1)
-private val WarnBg = Color(0xFFFFEBB0)
-private val BadBg = Color(0xFFFFD9D6)
-private val PlainBg = Color(0xFFE3E7E5)
+private val OkBg = Lime
+private val WarnBg = Color.White
+private val BadBg = Color(0xFFFFE1DE)
+private val PlainBg = Tint
 
 // ---------------------------------------------------------------- helpers
 
-private fun money(cents: Long, currency: String): String = runCatching {
-    NumberFormat.getCurrencyInstance().apply { this.currency = Currency.getInstance(currency) }.format(cents / 100.0)
+internal fun money(cents: Long, currency: String): String = runCatching {
+    NumberFormat.getCurrencyInstance(java.util.Locale.CANADA).apply { this.currency = Currency.getInstance(currency) }.format(cents / 100.0)
 }.getOrElse { "%.2f".format(cents / 100.0) }
 
 private fun sumBy(list: List<Pair<String, Long>>): String =
@@ -102,7 +101,16 @@ private fun sumBy(list: List<Pair<String, Long>>): String =
 
 private fun showDate(d: String) = runCatching { LocalDate.parse(d).format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")) }.getOrDefault(d)
 private fun showTime(t: String) = runCatching { LocalTime.parse(t).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)) }.getOrDefault(t)
-private fun whenText(b: SplitBill) = listOf(showDate(b.date), showTime(b.time)).filter { it.isNotEmpty() }.joinToString(" · ")
+internal fun whenText(b: SplitBill) = listOf(showDate(b.date), showTime(b.time)).filter { it.isNotEmpty() }.joinToString(", ")
+
+/** What I owe and what I'm owed. */
+internal fun splitTotals(split: SplitState): Pair<String, String> {
+    val bills = split.myBills
+    val owe = bills.filter { it.bill.payerId != split.uid }.mapNotNull { o ->
+        o.of(split.uid)?.takeIf { it.s.status != "settled" }?.let { o.bill.currency to it.cents }
+    }
+    return sumBy(owe) to sumBy(bills.filter { it.bill.payerId == split.uid }.map { it.bill.currency to it.shares.outstanding })
+}
 
 @Composable
 private fun Avatar(split: SplitState, id: String, name: String, size: Dp = 38.dp) {
@@ -115,12 +123,6 @@ private fun Avatar(split: SplitState, id: String, name: String, size: Dp = 38.dp
     ) { Text(SplitLogic.initials(name), color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * .36f).sp) }
 }
 
-@Composable
-private fun IconText(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
-    Icon(icon, contentDescription = null, Modifier.size(18.dp))
-    Text(text, Modifier.padding(start = 6.dp))
-}
-
 // ---------------------------------------------------------------- home
 
 @Composable
@@ -128,40 +130,34 @@ fun SplitHomeScreen(vm: AppViewModel, onBack: () -> Unit) {
     val split = vm.split
     val bills = split.myBills
     val todo = split.toConfirm
-    val owe = bills.filter { it.bill.payerId != split.uid }.mapNotNull { o ->
-        o.of(split.uid)?.takeIf { it.s.status != "settled" }?.let { o.bill.currency to it.cents }
-    }
-    val owed = bills.filter { it.bill.payerId == split.uid }.map { it.bill.currency to it.shares.outstanding }
+    val (owe, owed) = splitTotals(split)
 
-    Page("SplitBill", onBack) {
-        item {
+    Page("SplitBill", onBack, brand = "SplitBill", band = {
+        CourtHeader {
+            CourtTitle("SplitBill")
+            Row(Modifier.height(IntrinsicSize.Min).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Score("You owe", owe, Modifier.weight(1f))
+                // the net
+                Row(Modifier.fillMaxHeight().background(Color(0xFF64748B))) {
+                    Box(Modifier.fillMaxHeight().width(3.dp).background(Color.White))
+                    Box(Modifier.width(4.dp))
+                    Box(Modifier.fillMaxHeight().width(3.dp).background(Color.White))
+                }
+                Score("You're owed", owed, Modifier.weight(1f))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) { InfoCard { Muted("You owe"); Text(sumBy(owe), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) } }
-                Box(Modifier.weight(1f)) { InfoCard { Muted("Owed to you"); Text(sumBy(owed), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) } }
+                CourtButton("New split", lime = true) { vm.go(Screen.SplitNew) }
+                CourtButton("Join with code") { vm.go(Screen.SplitJoin(null)) }
             }
         }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { vm.go(Screen.SplitNew) }, Modifier.weight(1f)) { IconText(Icons.Filled.Add, "New split") }
-                OutlinedButton(onClick = { vm.go(Screen.SplitJoin(null)) }, Modifier.weight(1f)) { Text("Join with code") }
-            }
-        }
-        if (todo.isNotEmpty()) {
-            item { SectionTitle("Needs your action") }
-            items(todo, key = { (o, m) -> "t" + SplitLogic.splitId(o.bill.code, m.s.uid) }) { (o, m) ->
-                InfoCard(container = WarnBg) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Avatar(split, m.s.uid, m.s.name)
-                        Column {
-                            Text("${m.s.name} says they paid you ${money(m.cents, o.bill.currency)}", fontWeight = FontWeight.SemiBold)
-                            Muted("${o.bill.shop} · ${whenText(o.bill)}")
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { split.confirm(o.bill.code, m.s.uid) }) { Text("Accept") }
-                        OutlinedButton(onClick = { split.decline(o.bill.code, m.s.uid) }) { Text("Not received") }
-                        TextButton(onClick = { vm.go(Screen.SplitDetail(o.bill.code)) }) { Text("Open") }
-                    }
+    }) {
+        items(todo, key = { (o, m) -> "t" + SplitLogic.splitId(o.bill.code, m.s.uid) }) { (o, m) ->
+            InfoCard(container = Lime) {
+                Text("${m.s.name} says they paid you ${money(m.cents, o.bill.currency)}", style = MaterialTheme.typography.titleMedium)
+                Text("${o.bill.shop}, ${whenText(o.bill)}")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { split.confirm(o.bill.code, m.s.uid) }) { Text("Accept payment") }
+                    OutlinedButton(onClick = { split.decline(o.bill.code, m.s.uid) }, line = Ink) { Text("Not received") }
                 }
             }
         }
@@ -169,44 +165,48 @@ fun SplitHomeScreen(vm: AppViewModel, onBack: () -> Unit) {
         if (bills.isEmpty()) item {
             Muted(if (split.allLoaded) "No splits yet. Start one after you pay at the counter, or join a friend's split with their QR code." else "Loading…")
         }
-        items(bills, key = { it.bill.code }) { o -> BillCard(split, o) { vm.go(Screen.SplitDetail(o.bill.code)) } }
+        items(bills, key = { it.bill.code }) { o -> BillRow(split, o) { vm.go(Screen.SplitDetail(o.bill.code)) } }
     }
 }
 
 @Composable
-private fun BillCard(split: SplitState, o: SplitState.Open, onClick: () -> Unit) {
+private fun Score(label: String, amount: String, modifier: Modifier) = Column(modifier) {
+    Text(label)
+    Text(amount, style = if (amount.length > 9) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displayMedium)
+}
+
+@Composable
+private fun BillRow(split: SplitState, o: SplitState.Open, onClick: () -> Unit) {
     val b = o.bill
     val c = o.shares
     val isPayer = b.payerId == split.uid
     val my = o.of(split.uid)
-    val (label, color) = when {
-        isPayer && c.guests.isNotEmpty() && c.settled.size == c.guests.size -> "All settled" to OkBg
-        isPayer -> (if (b.locked) "Collecting" else "Open") to WarnBg
-        my?.s?.status == "settled" -> "Settled" to OkBg
-        my?.s?.status == "requested" -> "Awaiting confirm" to WarnBg
-        b.locked -> "You owe" to BadBg
-        else -> "Open" to PlainBg
+    val (side, cents) = when {
+        isPayer && !b.locked -> "Still open" to b.totalCents
+        isPayer && c.outstanding > 0 -> "You're owed" to c.outstanding
+        isPayer -> "Settled" to b.totalCents
+        my?.s?.status == "settled" -> "Settled" to my.cents
+        my?.s?.status == "requested" -> "Being checked" to my.cents
+        else -> (if (b.locked) "You owe" else "Your share so far") to (my?.cents ?: 0L)
     }
-    InfoCard(onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(b.shop, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Chip(label, color)
-        }
-        Muted(listOf(b.location, whenText(b)).filter { it.isNotEmpty() }.joinToString(" · "))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f)) {
-                c.members.take(5).forEachIndexed { i, m -> Box(Modifier.offset(x = (-6 * i).dp)) { Avatar(split, m.s.uid, m.s.name, 30.dp) } }
-                if (c.members.size > 5) Text("+${c.members.size - 5}", Modifier.offset(x = (-24).dp).align(Alignment.CenterVertically))
+    Column(Modifier.clickable(role = Role.Button, onClick = onClick)) {
+        HorizontalDivider(color = Rule)
+        Row(Modifier.padding(top = 12.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(b.shop, style = MaterialTheme.typography.titleMedium)
+                Muted("${whenText(b)}, ${if (isPayer) "you" else o.payerName} paid ${money(b.totalCents, b.currency)}")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (b.locked) {
+                        Dots(c.settled.size, c.guests.size)
+                        Text(if (c.guests.isNotEmpty() && c.settled.size == c.guests.size) "Everyone paid" else "${c.settled.size} of ${c.guests.size} paid")
+                    } else Text("${c.members.size} ${if (c.members.size == 1) "person" else "people"} so far")
+                }
             }
-            Text(money(b.totalCents, b.currency), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-        }
-        Muted(
-            when {
-                isPayer -> "You paid · ${c.settled.size} of ${c.guests.size} friends settled"
-                my?.s?.status == "settled" -> "Settled with ${o.payerName}"
-                else -> "${o.payerName} paid · You owe ${money(my?.cents ?: 0, b.currency)}"
+            Column(horizontalAlignment = Alignment.End) {
+                Muted(side)
+                Text(money(cents, b.currency), style = MaterialTheme.typography.titleLarge)
             }
-        )
+        }
     }
 }
 
@@ -220,7 +220,7 @@ fun SplitNewScreen(vm: AppViewModel, onBack: () -> Unit) {
     LaunchedEffect(d) { d.fillNow() }
     val shop = SplitLogic.SHOPS.firstOrNull { it.name == d.pick }
 
-    Page("New split", onBack) {
+    Page("New split", onBack, brand = "SplitBill") {
         item {
             var status by remember { mutableStateOf<String?>(null) }
             InfoCard {
@@ -376,31 +376,29 @@ fun SplitDetailScreen(vm: AppViewModel, code: String, onBack: () -> Unit) {
     }
     var confirmDelete by remember { mutableStateOf(false) }
 
-    Page("Split", onBack) {
+    Page("Split", onBack, brand = "SplitBill", band = {
+        if (o == null) PageBand("Split") else CourtHeader {
+            val b = o.bill
+            val c = o.shares
+            val n = c.members.size
+            val low = c.members.minOfOrNull { it.cents } ?: b.totalCents
+            CourtTitle(b.shop)
+            Text(listOf(b.location, whenText(b)).filter { it.isNotEmpty() }.joinToString(", "))
+            Text(money(b.totalCents, b.currency), style = MaterialTheme.typography.displayMedium)
+            Text("Paid by ${o.payerName}. " + if (n == 1) "1 person so far." else "$n people, ${if (c.members.any { it.cents != low }) "about " else ""}${money(low, b.currency)} each.")
+            if (b.locked) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Dots(c.settled.size, c.guests.size)
+                Text("${c.settled.size} of ${c.guests.size} paid, ${money(c.outstanding, b.currency)} still owed")
+            } else Text("Still open. Amounts can change until the payer finalizes.")
+        }
+    }) {
         if (o == null) { item { InfoCard { Muted(lookupText(split, code, "This split does not exist (any more). Check the code.")) } }; return@Page }
         val b = o.bill
         val c = o.shares
-        item {
-            InfoCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(b.shop, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Chip(if (b.locked) "Split final" else "Open", if (b.locked) OkBg else WarnBg)
-                }
-                if (b.location.isNotEmpty()) Muted(b.location)
-                Muted(whenText(b))
-                Text(money(b.totalCents, b.currency), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                val low = c.members.minOfOrNull { it.cents } ?: b.totalCents
-                Muted("Paid by ${o.payerName} · ${c.members.size} ${if (c.members.size == 1) "person" else "people"} · each ${if (c.members.any { it.cents != low }) "≈ " else ""}${money(low, b.currency)}")
-                if (c.guests.isNotEmpty()) {
-                    LinearProgressIndicator(progress = { c.settled.size.toFloat() / c.guests.size }, modifier = Modifier.fillMaxWidth(), trackColor = PlainBg)
-                    Muted("${c.settled.size} of ${c.guests.size} friends settled · ${money(c.outstanding, b.currency)} still owed")
-                }
-            }
-        }
         if (isPayer && !b.locked) item { QrCard(split, code) }
-        item { SectionTitle("Who attended") }
+        item { SectionTitle("Who was there") }
         item {
-            InfoCard { c.members.forEachIndexed { i, m -> if (i > 0) HorizontalDivider(); MemberRow(split, o, m, isPayer) } }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { c.members.forEach { m -> HorizontalDivider(color = Rule); MemberRow(split, o, m, isPayer) } }
         }
         if (isPayer && !b.locked) {
             item {
@@ -465,7 +463,7 @@ private fun ColumnScope.MemberRow(split: SplitState, o: SplitState.Open, m: Spli
     val b = o.bill
     val isMe = s.uid == split.uid
     val (label, color) = when {
-        s.isPayer -> "Paid the bill" to PlainBg
+        s.isPayer -> "Paid the bill" to OkBg
         s.status == "settled" -> "Settled" to OkBg
         s.status == "requested" -> (if (isPayer) "Says paid" else "Awaiting confirm") to WarnBg
         s.declinedAt > 0 -> "Not confirmed" to BadBg
@@ -481,7 +479,7 @@ private fun ColumnScope.MemberRow(split: SplitState, o: SplitState.Open, m: Spli
             Muted(if (s.isPayer) "Organizer" else if (s.manual || s.added) "Added by payer" else "Joined with code")
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(money(m.cents, b.currency), fontWeight = FontWeight.Bold)
+            Text(money(m.cents, b.currency), style = MaterialTheme.typography.titleLarge)
             Chip(label, color)
         }
     }
@@ -518,7 +516,7 @@ private fun EnterCode(vm: AppViewModel, onBack: () -> Unit) {
         val c = SplitLogic.parseCode(text)
         if (c == null) split.say("That doesn't look like a SplitBill code or QR.") else vm.go(Screen.SplitJoin(c))
     }
-    Page("Join a split", onBack) {
+    Page("Join a split", onBack, brand = "SplitBill") {
         item {
             InfoCard {
                 Text("Scan the QR code", fontWeight = FontWeight.SemiBold)
@@ -553,7 +551,7 @@ private fun ConfirmJoin(vm: AppViewModel, code: String, onBack: () -> Unit) {
     val o = split.open(code)
     val joined = o?.of(split.uid) != null && !split.joining
     LaunchedEffect(joined) { if (joined) vm.replaceTop(Screen.SplitDetail(code), only = Screen.SplitJoin(code)) }
-    Page("Join a split", onBack) {
+    Page("Join a split", onBack, brand = "SplitBill") {
         if (o == null) {
             item { InfoCard { Muted(lookupText(split, code, "No split found for code $code.")) } }
             item { OutlinedButton(onClick = onBack) { Text("Try another code") } }

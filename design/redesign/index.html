@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Redesign mockup: all pages</title>
+<style>
+body { margin: 0; padding: 28px; background: #E3E8F4; color: #0B1F5C; font: 17px/1.45 "Sofia Sans", system-ui, sans-serif; }
+h1 { margin: 0 0 4px; font-size: 1.6rem; } p { margin: 0 0 24px; max-width: 70ch; }
+.phones { display: flex; flex-wrap: wrap; gap: 28px; }
+figure { margin: 0; } figcaption { font-weight: 700; margin-bottom: 8px; }
+iframe { border: 8px solid #0B1F5C; border-radius: 28px; background: #fff; display: block; width: 391px; height: 828px; }
+.wide iframe { width: 100%; max-width: 1200px; height: 800px; border-radius: 12px; }
+.wide { margin-top: 32px; }
+</style>
+</head>
+<body>
+<h1>Redesign mockup</h1>
+<p>Made-up people and numbers. Every screen works: lock in or change numbers, accept a payment, and use the court on Home to move around.</p>
+<div class="phones">
+  <figure><figcaption>Home on a phone</figcaption><iframe src="app.html#home" title="Home on a phone"></iframe></figure>
+  <figure><figcaption>Lottery on a phone</figcaption><iframe src="app.html#lottery" title="Lottery on a phone"></iframe></figure>
+  <figure><figcaption>SplitBill on a phone</figcaption><iframe src="app.html#split" title="SplitBill on a phone"></iframe></figure>
+</div>
+<figure class="wide"><figcaption>Home on a computer</figcaption><iframe src="app.html#home" title="Home on a computer"></iframe></figure>
+</body>
+</html>
