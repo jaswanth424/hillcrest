@@ -15,6 +15,8 @@ data class Lottery(
     /** Highest number (lowest is always 1). */
     val max: Int,
     val drawDays: String,
+    /** The same days as numbers: Monday = 1 ... Saturday = 6. */
+    val drawWeekdays: List<Int>,
     /** Lotto 6/49 has a Gold Ball draw (XXXXXXXX-XX). */
     val goldBall: Boolean,
     /** Lotto Max has MAXMILLIONS draws: extra sets of [pick] numbers on big-jackpot draws. */
@@ -26,8 +28,8 @@ data class Lottery(
 }
 
 object Lotteries {
-    val L649 = Lottery("649", "Lotto 6/49", pick = 6, max = 49, drawDays = "Wednesday and Saturday", goldBall = true, maxMillions = false)
-    val MAX = Lottery("max", "Lotto Max", pick = 7, max = 52, drawDays = "Tuesday and Friday", goldBall = false, maxMillions = true)
+    val L649 = Lottery("649", "Lotto 6/49", pick = 6, max = 49, drawDays = "Wednesday and Saturday", drawWeekdays = listOf(3, 6), goldBall = true, maxMillions = false)
+    val MAX = Lottery("max", "Lotto Max", pick = 7, max = 52, drawDays = "Tuesday and Friday", drawWeekdays = listOf(2, 5), goldBall = false, maxMillions = true)
     val all = listOf(L649, MAX)
 
     /** Unknown or missing ids are Lotto 6/49 (records from before Lotto Max was added). */

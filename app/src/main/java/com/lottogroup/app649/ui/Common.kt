@@ -65,7 +65,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.keyframes
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import com.google.firebase.Timestamp
+import com.lottogroup.app649.data.Publication
+import com.lottogroup.app649.data.WinningRecord
+import com.lottogroup.app649.domain.DrawMatch
+import com.lottogroup.app649.domain.Lotteries
+import com.lottogroup.app649.domain.Lottery
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -75,6 +95,8 @@ val Green = Color(0xFF15803D)
 val KitchenGreen = Color(0xFF16A34A)
 /** The one signal: lime = done or chosen, outlined = still waiting. */
 val Lime = Color(0xFFD4F04A)
+/** A number that was drawn. */
+val Win = Color(0xFFFF8A1F)
 val Ink = Color(0xFF0B1F5C)
 val Soft = Color(0xFF4A5785)
 val Rule = Color(0xFFD5DCEF)
@@ -132,11 +154,11 @@ fun drawDay(s: String): String = runCatching {
 
 fun two(n: Int) = n.toString().padStart(2, '0')
 
-/** Lime with holes = picked or done, outlined = waiting, [muted] = earlier numbers. [plain] leaves the holes out on small balls. */
+/** Lime with holes = picked or done, outlined = waiting, [muted] = earlier numbers, [won] = drawn (orange with a ring). [plain] leaves the holes out on small balls. */
 @Composable
-fun Ball(n: Int, size: Dp = 36.dp, highlight: Boolean = false, muted: Boolean = false, plain: Boolean = false) {
+fun Ball(n: Int, size: Dp = 36.dp, highlight: Boolean = false, muted: Boolean = false, plain: Boolean = false, won: Boolean = false) {
     val line = if (LocalContentColor.current == Color.White) Color.White else if (muted) Soft else Ink
-    val look = if (highlight) Modifier.background(Lime, CircleShape).drawBehind {
+    val look = if (won) Modifier.background(Win, CircleShape).border(if (plain) 2.dp else 3.dp, line, CircleShape) else if (highlight) Modifier.background(Lime, CircleShape).drawBehind {
         if (!plain) for (i in 0 until 10) {
             val a = i * Math.PI / 5
             val r = this.size.minDimension / 2 * .82f
@@ -145,15 +167,55 @@ fun Ball(n: Int, size: Dp = 36.dp, highlight: Boolean = false, muted: Boolean = 
     } else Modifier.border(if (muted || plain) 1.5.dp else 2.dp, line, CircleShape)
     Box(Modifier.size(size).then(look), contentAlignment = Alignment.Center) {
         val px = (size.value * (if (plain || muted) .6f else .54f)).sp
-        Text(two(n), style = TextStyle(fontFamily = HeadFont, fontWeight = FontWeight.ExtraBold, fontSize = px, lineHeight = px), color = if (highlight) Ink else line, maxLines = 1, softWrap = false)
+        Text(two(n), style = TextStyle(fontFamily = HeadFont, fontWeight = FontWeight.ExtraBold, fontSize = px, lineHeight = px), color = if (highlight || won) Ink else line, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
-fun BallRow(numbers: List<Int>, size: Dp = 36.dp, highlight: Boolean = false, muted: Boolean = false, plain: Boolean = false, gap: Dp = 6.dp) {
+fun BallRow(numbers: List<Int>, size: Dp = 36.dp, highlight: Boolean = false, muted: Boolean = false, plain: Boolean = false, gap: Dp = 6.dp, result: DrawResult? = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-        numbers.sorted().forEach { Ball(it, size, highlight, muted, plain) }
+        numbers.sorted().forEach { n ->
+            val won = result != null && n in result.winning
+            if (won) Box(Modifier.graphicsLayer { translationY = -(result?.jump?.value ?: 0f) * size.toPx() }) { Ball(n, size, highlight, muted, plain, won = true) }
+            else Ball(n, size, highlight, muted, plain)
+        }
     }
+}
+
+/** The draw a final round belongs to. [draw] is null until the admin has added it; [jump] moves the matched balls. */
+class DrawResult(val date: String, val draw: WinningRecord?, val jump: State<Float>?) {
+    val winning get() = draw?.numbers.orEmpty()
+    fun text(numbers: List<Int>): String {
+        val m = DrawMatch.matched(numbers, winning)
+        return if (m.isEmpty()) "None of these numbers were drawn" else "${m.size} ${if (m.size == 1) "number" else "numbers"} matched: ${m.joinToString()}"
+    }
+    /** The same result without the jumping, for pop-ups. */
+    fun still() = DrawResult(date, draw, null)
+}
+
+/** Null while the round is open. When the draw is there, its matched numbers jump once a second, 5 times, each time the page opens. */
+@Composable
+fun drawResult(p: Publication, winning: List<WinningRecord>): DrawResult? {
+    if (p.isOpen) return null
+    val published = (p.finalizedAt ?: p.createdAt)?.toDate()?.time ?: System.currentTimeMillis()
+    val date = remember(p.lottery, published) { DrawMatch.nextDrawDate(p.lotteryDef, DrawMatch.torontoDay(published)) }
+    val draw = winning.firstOrNull { it.lottery == p.lottery && it.drawDate == date }
+    val jump = remember(p.id) { Animatable(0f) }
+    var jumped by rememberSaveable(p.id, draw?.id) { mutableStateOf(false) } // not again when scrolled back into view
+    LaunchedEffect(p.id, draw?.id) {
+        if (draw == null || jumped) return@LaunchedEffect
+        jumped = true
+        repeat(5) {
+            jump.animateTo(0f, keyframes {
+                durationMillis = 1000
+                0f at 0 using FastOutSlowInEasing
+                .42f at 280 using FastOutSlowInEasing
+                0f at 600 using FastOutSlowInEasing
+                .1f at 780 using FastOutSlowInEasing
+            })
+        }
+    }
+    return DrawResult(date, draw, jump.asState())
 }
 
 /**
@@ -307,6 +369,21 @@ fun CourtBanner(modifier: Modifier = Modifier) {
         contentScale = ContentScale.Crop,
         modifier = modifier.fillMaxWidth().aspectRatio(640f / 220f),
     )
+}
+
+/** Lotto 6/49 and Lotto Max as two tabs. */
+@Composable
+fun LotteryTabs(selected: Lottery, onSelect: (Lottery) -> Unit) {
+    val at = Lotteries.all.indexOfFirst { it.id == selected.id }
+    TabRow(at, Modifier.fullBleed(), containerColor = Color.White, contentColor = Ink, divider = { HorizontalDivider(color = Rule, thickness = 2.dp) }, indicator = { pos ->
+        TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(pos[at]), height = 6.dp, color = Court)
+    }) {
+        Lotteries.all.forEach { l ->
+            Tab(l.id == selected.id, { onSelect(l) }, Modifier.heightIn(min = 52.dp), selectedContentColor = Ink, unselectedContentColor = Soft) {
+                Text(l.name, style = MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp))
+            }
+        }
+    }
 }
 
 /** Lotto 6/49 / Lotto Max choice, as a row of chips. */

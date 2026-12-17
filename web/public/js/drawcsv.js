@@ -8,7 +8,7 @@
 // 2026-12-09 or 2026/12/9. Encore numbers that lost their leading zeros (spreadsheets do that) are
 // padded back to 7 digits.
 
-import { L649 } from "./lotteries.js?v=17";
+import { L649 } from "./lotteries.js?v=19";
 
 export const CSV_COLUMNS = "drawDate,n1,n2,n3,n4,n5,n6,bonus,goldenBall,encore";
 

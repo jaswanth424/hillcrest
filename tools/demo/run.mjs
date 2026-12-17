@@ -8,6 +8,8 @@ import { readFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { nextDrawDate, torontoDay } from "../../web/public/js/drawmatch.js";
+import { L649, LMAX } from "../../web/public/js/lotteries.js";
 
 const here = dirname(fileURLToPath(import.meta.url)), root = join(here, "..", ".."), web = join(root, "web", "public");
 const PROJECT = "demo-lotto", PORT = 5180, AUTH = "http://127.0.0.1:9099", FS = "http://127.0.0.1:8080";
@@ -61,6 +63,18 @@ await put("publications/demoRound", {
   assignments: Object.fromEntries(people.map((p, i) => [p, { name: name[p], numbers: sets[i], originalNumbers: sets[i], comboKey: key(sets[i]), modified: false, modCount: 0, lockedIn: i === 1 }])),
 });
 await put("winningNumbers/demoDraw", { lottery: "649", drawDate: day(48), numbers: [4, 13, 21, 29, 37, 44], comboKey: "04-13-21-29-37-44", bonus: 8, goldenBall: "", encore: "0123456", maxMillions: [], updatedAt: ago(40) });
+
+// Final rounds: 6/49 and Lotto Max with their draw added (some numbers match), and a 6/49 one still waiting for its draw.
+const finalRound = (id, lot, h, nums) => put(`publications/${id}`, {
+  lottery: lot.id, groupId: "demoGroup", groupName: "Hillcrest Demo", adminUid: "demoAlex", adminName: name.demoAlex, memberIds: people, status: "final", createdAt: ago(h + 5), finalizedAt: ago(h), finalizedByName: name.demoAlex,
+  assignments: Object.fromEntries(people.map((p, i) => [p, { name: name[p], numbers: nums[i], originalNumbers: nums[i], comboKey: key(nums[i]), modified: false, modCount: 0, lockedIn: true, lockedAt: ago(h + 1) }])),
+});
+const drawn = (id, lot, h, numbers, bonus) => put(`winningNumbers/${id}`, { lottery: lot.id, drawDate: nextDrawDate(lot, torontoDay(ago(h))), numbers, comboKey: key(numbers), bonus, goldenBall: "", encore: "7654321", maxMillions: [], updatedAt: ago(1) });
+await finalRound("demoFinal649", L649, 200, [[2, 10, 18, 26, 34, 42], [4, 12, 20, 28, 36, 44], [6, 14, 22, 30, 38, 46], [8, 16, 24, 32, 40, 48]]);
+await drawn("demoDraw649", L649, 200, [4, 18, 26, 34, 36, 47], 8);
+await finalRound("demoFinalMax", LMAX, 210, [[1, 8, 15, 22, 29, 36, 43], [2, 9, 16, 23, 30, 37, 44], [3, 10, 17, 24, 31, 38, 45], [4, 11, 18, 25, 32, 39, 46]]);
+await drawn("demoDrawMax", LMAX, 210, [8, 16, 23, 29, 43, 50, 51], 12);
+await finalRound("demoFinalWait", L649, 1, [[5, 13, 21, 29, 37, 45], [7, 15, 23, 31, 39, 47], [9, 17, 25, 33, 41, 49], [1, 11, 19, 27, 35, 43]]);
 
 // Two finalized splits, so the SplitBill pages aren't empty.
 async function bill(code, b, payer, friends) {

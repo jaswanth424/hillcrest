@@ -8,15 +8,16 @@ import {
   getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, query, where, orderBy, limit, writeBatch,
   serverTimestamp, arrayRemove, deleteField, getDocs, getDoc, setDoc, updateDoc, Timestamp,
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
-import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=17";
-import { parseDrawText } from "./drawparser.js?v=17";
-import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=17";
-import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=17";
-import { decideAlerts } from "./pubalerts.js?v=17";
-import { sessionAction } from "./session.js?v=17";
-import { initSplit } from "./split.js?v=17";
-import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=17";
-import { generate, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=17";
+import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=19";
+import { parseDrawText } from "./drawparser.js?v=19";
+import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=19";
+import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=19";
+import { decideAlerts } from "./pubalerts.js?v=19";
+import { torontoDay, nextDrawDate, matched } from "./drawmatch.js?v=19";
+import { sessionAction } from "./session.js?v=19";
+import { initSplit } from "./split.js?v=19";
+import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=19";
+import { generate, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=19";
 
 // tools/demo/run.mjs sets LOTTO_DEMO to run against the local Firebase emulators instead of the live project.
 const demo = ["localhost", "127.0.0.1"].includes(location.hostname) ? globalThis.LOTTO_DEMO : null;
@@ -30,7 +31,7 @@ if (demo) {
 
 // A browser can still hold an index.html from before SplitBill: add what that page lacks.
 if (!document.querySelector('link[href^="split.css"]')) {
-  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=17" }));
+  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=19" }));
 }
 
 const ROLES = { admin: "Admin", trusted: "Trusted user", guest: "Guest user" };
@@ -128,7 +129,7 @@ function modal({ title, body, ok = "OK", cancel = "Cancel", onOk, wide }) {
 }
 const alertBox = (msg) => modal({ title: "Attention", body: `<p>${esc(msg)}</p>`, cancel: null });
 
-const balls = (nums, cls = "") => `<div class="balls">${sortNums(nums).map((n) => `<span class="ball ${cls}">${two(n)}</span>`).join("")}</div>`;
+const balls = (nums, cls = "", r = null) => `<div class="balls">${sortNums(nums).map((n) => `<span ${ballLook(n, r, `ball ${cls}`)}>${two(n)}</span>`).join("")}</div>`;
 
 /** Grid of 1..lottery.max (49 for 6/49, 52 for Lotto Max), 7 per row. */
 function pickerHtml(id, selected, lottery = L649) {
@@ -554,6 +555,7 @@ function openRememberedJoin() {
 
 let renderPending = false;
 let shownPage = null;
+let jumpStart = {}; // when the matched numbers of a round started to jump on this page
 /** Data updates re-render, but never while the user is typing in a field (it would lose focus). */
 function scheduleRender() {
   const a = document.activeElement;
@@ -583,6 +585,7 @@ function render() {
   document.body.classList.toggle("on-court", ready && isApproved(S.me) && r.length === 0);
   const here = `${S.session}/${r.join("/")}`;
   main.classList.toggle("nav", here !== shownPage); // balls drop in when a page opens, not on every update
+  if (here !== shownPage) jumpStart = {};
   shownPage = here;
   const inSplit = ready && isApproved(S.me) && r[0] === "split";
   const brand = $("#brandName"); // missing in an index.html cached from before SplitBill
@@ -702,16 +705,31 @@ const drawDay = (s) => {
 };
 /** Lime = done, outlined = still waiting. */
 const dots = (on, of) => (of > 0 && of <= 10 ? `<span class="dots" aria-hidden="true">${Array.from({ length: of }, (_, i) => `<i class="dot ${i < on ? "on" : ""}"></i>`).join("")}</span>` : "");
-const bigBalls = (nums, label = "Your numbers") => `<div class="mine-balls" role="img" aria-label="${label}: ${sortNums(nums).join(", ")}">${sortNums(nums).map((n, i) => `<span style="--i:${i}"><b>${two(n)}</b></span>`).join("")}</div>`;
-const miniBalls = (nums) => `<span class="mini ${nums.length > 6 ? "seven" : ""}" aria-hidden="true">${sortNums(nums).map((n) => `<b>${two(n)}</b>`).join("")}</span>`;
+/** The draw a final round belongs to: its date, and the winning record once the admin has added it. */
+function drawOf(p) {
+  if (p.isOpen) return null;
+  const date = nextDrawDate(p.lottery, torontoDay(toDate(p.finalizedAt || p.createdAt) || new Date()));
+  const draw = S.winning.find((w) => w.lottery.id === p.lottery.id && w.drawDate === date) || null;
+  const t = draw ? Date.now() - (jumpStart[p.id + draw.id] ??= Date.now()) : 0;
+  return { date, draw, winning: draw?.numbers || [], wait: -t };
+}
+/** Class and style of a ball; a matched one is coloured and jumps once a second, 5 times. A data update in between carries on where it was. */
+const ballLook = (n, r, cls = "", style = "") => {
+  const win = r && r.winning.includes(n), jump = win && r.wait > -5000;
+  return `class="${cls}${win ? " win" : ""}${jump ? " jump" : ""}" style="${style}${jump ? `--t:${r.wait}ms` : ""}"`;
+};
+const matchText = (nums, r) => { const m = matched(nums, r.winning); return !m.length ? "None of these numbers were drawn" : `${m.length} ${m.length === 1 ? "number" : "numbers"} matched: ${m.join(", ")}`; };
+const bigBalls = (nums, r = null) => `<div class="mine-balls" role="img" aria-label="Your numbers: ${sortNums(nums).join(", ")}${r?.draw ? `. ${matchText(nums, r)}` : ""}">${sortNums(nums).map((n, i) => `<span ${ballLook(n, r, "", `--i:${i};`)}><b>${two(n)}</b></span>`).join("")}</div>`;
+const miniBalls = (nums, r = null) => `<span class="mini ${nums.length > 6 ? "seven" : ""}" aria-hidden="true">${sortNums(nums).map((n) => `<b ${ballLook(n, r)}>${two(n)}</b>`).join("")}</span>`;
 
 function pubCard(p) {
-  const mine = mineIn(p);
+  const mine = mineIn(p), r = drawOf(p);
   return `<div class="card link" data-go="pub/${esc(p.id)}">
     <div class="row"><h3 class="grow">${esc(p.groupName)}, ${esc(p.lottery.name)}</h3><span class="muted small">${dayOf(p.createdAt)}</span></div>
     <div>${p.isOpen ? `${dots(p.lockedCount, p.assignmentList.length)}${p.lockedCount} of ${p.assignmentList.length} locked in` : `<span class="chip gold">Final</span>`}</div>
-    ${mine ? balls(mine.numbers, !p.isOpen || mine.lockedIn ? "hi" : "") + (p.isOpen && !mine.lockedIn ? `<div>Review your numbers and lock them in</div>` : "")
+    ${mine ? balls(mine.numbers, !p.isOpen || mine.lockedIn ? "hi" : "", r) + (p.isOpen && !mine.lockedIn ? `<div>Review your numbers and lock them in</div>` : "")
       : `<div class="muted small">${p.assignmentList.length} members, sent by ${esc(p.adminName)}</div>`}
+    ${r ? `<div class="muted small">${r.draw ? `Draw on ${esc(drawDay(r.date))}${mine ? `. ${matchText(mine.numbers, r)}` : ""}` : `For the draw on ${esc(drawDay(r.date))}. Winning numbers not added yet`}</div>` : ""}
   </div>`;
 }
 
@@ -754,7 +772,7 @@ function viewHome(main) {
       : pending.length ? [item(`${pending.length} people want to join`, "They are waiting for your approval", "Review requests", "users")] : []),
   ];
   main.innerHTML = `<div class="court-wrap"><h1 class="sr">Home</h1><nav class="full" aria-label="Choose an app">
-      <a class="half" href="#/lottery"><div class="say"><h2>Lottery</h2><p>${esc(say)}</p>${first ? bigBalls(mineIn(first).numbers) : ""}</div><div class="kitchen">${LOTTERY_PLAYERS}</div></a>
+      <a class="half" href="#/lottery"><div class="say"><h2>Lottery</h2><p>${esc(say)}</p>${first ? bigBalls(mineIn(first).numbers, drawOf(first)) : ""}</div><div class="kitchen">${LOTTERY_PLAYERS}</div></a>
       <div class="net" aria-hidden="true"></div>
       <a class="half two" href="#/split"><div class="say"><h2>SplitBill</h2><p>Split a coffee bill and settle up with friends.</p>
         <div class="sums"><span>You owe<b class="big">${esc(money.owe)}</b></span><span>You're owed<b class="big">${esc(money.owed)}</b></span></div></div><div class="kitchen">${SPLIT_PLAYERS}</div></a>
@@ -770,6 +788,7 @@ function roundHtml(p) {
   const mine = mineIn(p);
   const where = `${esc(p.groupName)}, ${esc(p.lottery.name)}.`;
   const total = p.assignmentList.length;
+  const r = drawOf(p);
   const others = p.assignmentList.filter((a) => a !== mine).sort((a, b) => (p.isOpen ? (b.lockedIn ? 1 : 0) - (a.lockedIn ? 1 : 0) : 0) || byName(a, b));
   const title = !mine ? esc(p.groupName) : !p.isOpen ? "Your final numbers" : mine.lockedIn ? "You're locked in" : "Your numbers";
   const text = !p.isOpen ? `${where} Published ${dayOf(p.finalizedAt || p.createdAt)}. Nobody can change these now.`
@@ -778,10 +797,12 @@ function roundHtml(p) {
     : `${where} Change them as often as you like until you lock in.`;
   const row = (a) => {
     const done = !p.isOpen || a.lockedIn;
-    return `<li><button type="button" class="${done ? "on" : ""}" data-member="${esc(a.uid)}" aria-label="${esc(a.name)}: ${sortNums(a.numbers).join(", ")}. ${!p.isOpen ? "Final" : a.lockedIn ? "Locked in" : "Still choosing"}"><span class="nm">${esc(a.name)}</span>${miniBalls(a.numbers)}</button></li>`;
+    return `<li><button type="button" class="${done ? "on" : ""}" data-member="${esc(a.uid)}" aria-label="${esc(a.name)}: ${sortNums(a.numbers).join(", ")}. ${!p.isOpen ? "Final" : a.lockedIn ? "Locked in" : "Still choosing"}${r?.draw ? `. ${matchText(a.numbers, r)}` : ""}"><span class="nm">${esc(a.name)}</span>${miniBalls(a.numbers, r)}</button></li>`;
   };
   return `<section class="court"><div class="court-in"><h1>${title}</h1><p>${text}</p>
-      ${mine ? bigBalls(mine.numbers) : ""}
+      ${mine ? bigBalls(mine.numbers, r) : ""}
+      ${!r ? "" : !r.draw ? `<p>For the draw on ${esc(drawDay(r.date))}. When the winning numbers are added, the ones that match are coloured here.</p>`
+        : `${mine ? `<p><strong>${matchText(mine.numbers, r)}.</strong></p>` : ""}<div class="drawn"><span>Winning numbers for ${esc(drawDay(r.date))}:</span>${balls(r.winning, "sm")}<span>Bonus ${two(r.draw.bonus)}</span></div>`}
       ${mine?.modified ? `<div class="was"><span>Changed ${mine.modCount > 1 ? `${mine.modCount} times` : "once"}. First numbers:</span>${balls(mine.originalNumbers, "sm")}</div>` : ""}
       ${mine && p.isOpen ? `<div class="acts">${mine.lockedIn ? (admin ? `<button class="btn" id="releaseMine" data-busy-disable>Release my lock</button>` : "")
         : `<button class="btn lime" id="lockMine" data-busy-disable>Lock in numbers</button><button class="btn" id="changeBtn" data-busy-disable>Change numbers</button>`}</div>` : ""}</div>
@@ -814,13 +835,14 @@ function bindRound(main, p) {
 
   /** One member's numbers; an admin can also lock in for them or release their lock. */
   function openMember(pub, a) {
+    const r = drawOf(pub);
     const self = a.uid === S.me.uid, name = esc(a.name), act = admin && pub.isOpen;
     const state = !pub.isOpen ? "These numbers are final." : a.lockedIn ? `Locked in ${dayOf(a.lockedAt)}.` : "Still choosing. These can change until they lock in.";
     const effect = !act ? "" : a.lockedIn ? `<p>${self ? "You" : name} will be able to change the numbers again, and must lock in again before you can publish.</p>`
       : `<p>${name} won't be able to change these unless you release the lock.</p>`;
     modal({
       title: a.name,
-      body: `${balls(a.numbers, !pub.isOpen || a.lockedIn ? "hi" : "")}<p>${state}</p>
+      body: `${balls(a.numbers, !pub.isOpen || a.lockedIn ? "hi" : "", r && { ...r, wait: -5000 })}<p>${r?.draw ? `${matchText(a.numbers, r)}. ` : ""}${state}</p>
         ${a.modified ? `<p class="muted">First numbers:</p>${balls(a.originalNumbers, "sm muted")}` : ""}${effect}`,
       cancel: act ? "Cancel" : null,
       ok: !act ? "Close" : a.lockedIn ? "Release lock" : "Lock in for them",
@@ -871,9 +893,18 @@ function viewLottery(main) {
   };
 }
 
+let pubLottery = null; // the tab on Published numbers; starts on the lottery of the newest round
 function viewPubs(main) {
-  main.innerHTML = `<h1>Published numbers</h1>` +
-    (S.pubs.length ? S.pubs.map(pubCard).join("") : `<p class="muted">Nothing has been published yet.</p>`);
+  const lot = pubLottery || S.pubs[0]?.lottery || L649;
+  const list = S.pubs.filter((p) => p.lottery.id === lot.id);
+  main.innerHTML = `<h1>Published numbers</h1>
+    <div class="tabs" role="tablist" aria-label="Lottery">${LOTTERIES.map((l) => `<button type="button" role="tab" id="tab-${l.id}" data-tab="${l.id}" aria-controls="pubList" aria-selected="${l.id === lot.id}" tabindex="${l.id === lot.id ? 0 : -1}">${esc(l.name)}</button>`).join("")}</div>
+    <div role="tabpanel" id="pubList" aria-labelledby="tab-${lot.id}">${list.length ? list.map(pubCard).join("") : `<p class="muted">No ${esc(lot.name)} numbers have been published yet.</p>`}</div>`;
+  main.querySelectorAll("[data-tab]").forEach((b) => {
+    const show = (id) => { pubLottery = lotteryOf(id); viewPubs(main); main.querySelector(`#tab-${id}`).focus(); };
+    b.onclick = () => show(b.dataset.tab);
+    b.onkeydown = (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") show(LOTTERIES.find((l) => l.id !== b.dataset.tab).id); };
+  });
   bindGo(main);
 }
 

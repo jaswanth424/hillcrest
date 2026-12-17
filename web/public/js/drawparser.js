@@ -2,7 +2,7 @@
 // Every field is a best guess: the admin reviews the filled-in form before saving.
 // Keep in sync with app/.../domain/DrawParser.kt.
 
-import { L649 } from "./lotteries.js?v=17";
+import { L649 } from "./lotteries.js?v=19";
 
 const MONTHS = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6,

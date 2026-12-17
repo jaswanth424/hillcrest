@@ -165,6 +165,14 @@ Every approved user (admin, trusted or guest) can open **Past winning numbers**.
 can add, edit or import draws.
 
 ### One device at a time
+### Matched numbers
+Final numbers are compared with the winning numbers of their own draw: the first draw of that lottery
+after the day they were published (6/49: Wednesday and Saturday, Lotto Max: Tuesday and Friday, Toronto
+dates). Numbers that were drawn turn orange and jump once a second, five times, each time the page opens.
+A draw on the publishing day itself doesn't count. Until an admin adds that draw under **Past winning
+numbers**, nothing is coloured. The bonus number is shown but not coloured. **Published numbers** has a
+Lotto 6/49 tab and a Lotto Max tab.
+
 Each account can be signed in on one device at a time. Signing in on a new phone or browser signs
 the account out everywhere else; that device then shows "You were signed out — your account signed
 in on another device." Phones that are off or offline sign out when they next connect.

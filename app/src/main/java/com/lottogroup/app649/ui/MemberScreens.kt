@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lottogroup.app649.data.AppUser
 import com.lottogroup.app649.data.Publication
 import com.lottogroup.app649.data.Status
+import com.lottogroup.app649.data.WinningRecord
 import com.lottogroup.app649.domain.Lotteries
 import com.lottogroup.app649.domain.Lottery
 
@@ -53,6 +54,7 @@ fun HomeScreen(vm: AppViewModel, me: AppUser) {
     val mine = myRounds(pubs, me.uid)
     val first = firstRound(mine, me.uid)
     val my = first?.mine(me.uid)
+    val winning by vm.winning.collectAsStateWithLifecycle()
     val pending = if (me.isAdmin) users.filter { it.status == Status.PENDING } else emptyList()
     val (owe, owed) = splitTotals(vm.split)
 
@@ -78,7 +80,7 @@ fun HomeScreen(vm: AppViewModel, me: AppUser) {
                     my.lockedIn -> "You're locked in for ${first.lotteryDef.name}."
                     else -> "Your ${first.lotteryDef.name} numbers are ready to review."
                 })
-                if (my != null) Column(Modifier.padding(top = 6.dp)) { BigBalls(my.numbers, 52.dp) }
+                if (my != null) Column(Modifier.padding(top = 6.dp)) { BigBalls(my.numbers, 52.dp, drawResult(first, winning)) }
             }, split = {
                 Text("SplitBill", style = MaterialTheme.typography.displayLarge)
                 Text("Split a coffee bill and settle up with friends.")
@@ -134,7 +136,7 @@ fun LotteryScreen(vm: AppViewModel, me: AppUser, onBack: () -> Unit) {
         else PageBand("Lottery", "No numbers have been sent to you yet. They show here as soon as your admin sends them.")
     }) {
         if (others.isNotEmpty()) item { SectionTitle("Your other rounds") }
-        items(others, key = { "p" + it.id }) { p -> PublicationCard(p, me.uid) { vm.go(Screen.PublicationDetail(p.id)) } }
+        items(others, key = { "p" + it.id }) { p -> PublicationCard(p, me.uid, winning) { vm.go(Screen.PublicationDetail(p.id)) } }
 
         Lotteries.all.forEach { lot ->
             val w = winning.firstOrNull { it.lottery == lot.id }
@@ -176,7 +178,7 @@ private fun Tile(title: String, subtitle: String, badge: String? = null, onClick
 }
 
 @Composable
-fun PublicationCard(p: Publication, myUid: String, onClick: () -> Unit) = InfoCard(onClick = onClick) {
+fun PublicationCard(p: Publication, myUid: String, winning: List<WinningRecord>, onClick: () -> Unit) = InfoCard(onClick = onClick) {
     val mine = p.mine(myUid)
     Text("${p.groupName}, ${p.lotteryDef.name}", style = MaterialTheme.typography.titleMedium)
     Muted(day(p.createdAt))
@@ -184,20 +186,28 @@ fun PublicationCard(p: Publication, myUid: String, onClick: () -> Unit) = InfoCa
         Dots(p.lockedCount, p.assignments.size)
         Text("${p.lockedCount} of ${p.assignments.size} locked in")
     } else Chip("Final", Lime)
+    val result = drawResult(p, winning)
     if (mine != null) {
-        BallRow(mine.numbers, highlight = !p.isOpen || mine.lockedIn)
+        if (result?.draw != null) VSpace(4.dp) // room for the jump
+        BallRow(mine.numbers, highlight = !p.isOpen || mine.lockedIn, result = result)
         if (p.isOpen && !mine.lockedIn) Text("Review your numbers and lock them in")
     } else {
         Muted("${p.assignments.size} members, sent by ${p.adminName}")
     }
+    if (result != null) Muted(if (result.draw == null) "For the draw on ${drawDay(result.date)}. Winning numbers not added yet"
+        else "Draw on ${drawDay(result.date)}${if (mine != null) ". ${result.text(mine.numbers)}" else ""}")
 }
 
 @Composable
 fun PublicationsScreen(vm: AppViewModel, me: AppUser, onBack: () -> Unit) {
     val pubs by vm.publications.collectAsStateWithLifecycle()
+    val winning by vm.winning.collectAsStateWithLifecycle()
+    val lot = vm.pubLottery ?: pubs.firstOrNull()?.lotteryDef ?: Lotteries.L649
+    val list = pubs.filter { it.lottery == lot.id }
     Page("Published numbers", onBack) {
-        if (pubs.isEmpty()) item { Muted("Nothing has been published yet.") }
-        items(pubs, key = { it.id }) { p -> PublicationCard(p, me.uid) { vm.go(Screen.PublicationDetail(p.id)) } }
+        item { LotteryTabs(lot) { vm.pubLottery = it } }
+        if (list.isEmpty()) item { Muted("No ${lot.name} numbers have been published yet.") }
+        items(list, key = { it.id }) { p -> PublicationCard(p, me.uid, winning) { vm.go(Screen.PublicationDetail(p.id)) } }
     }
 }
 
@@ -206,6 +216,7 @@ fun GroupDetailScreen(vm: AppViewModel, me: AppUser, groupId: String, onBack: ()
     val groups by vm.groups.collectAsStateWithLifecycle()
     val pubs by vm.publications.collectAsStateWithLifecycle()
     val g = groups.firstOrNull { it.id == groupId }
+    val winning by vm.winning.collectAsStateWithLifecycle()
     Page("Group", onBack, band = {
         if (g == null) PageBand("Group")
         else PageBand(g.name, "${g.memberIds.size} ${if (g.memberIds.size == 1) "member" else "members"}", actions = if (!me.isAdmin) null else ({
@@ -222,7 +233,7 @@ fun GroupDetailScreen(vm: AppViewModel, me: AppUser, groupId: String, onBack: ()
         item { SectionTitle("Numbers for this group") }
         val list = pubs.filter { it.groupId == g.id }
         if (list.isEmpty()) item { Muted("No numbers have been sent to this group yet.") }
-        items(list, key = { it.id }) { p -> PublicationCard(p, me.uid) { vm.go(Screen.PublicationDetail(p.id)) } }
+        items(list, key = { it.id }) { p -> PublicationCard(p, me.uid, winning) { vm.go(Screen.PublicationDetail(p.id)) } }
     }
 }
 

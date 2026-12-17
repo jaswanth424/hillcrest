@@ -6,8 +6,8 @@
 
 const make = (l) => Object.freeze({ ...l, exclusiveLimit: Math.floor(l.max / l.pick) });
 
-export const L649 = make({ id: "649", name: "Lotto 6/49", pick: 6, max: 49, drawDays: "Wednesday and Saturday", goldBall: true, maxMillions: false });
-export const LMAX = make({ id: "max", name: "Lotto Max", pick: 7, max: 52, drawDays: "Tuesday and Friday", goldBall: false, maxMillions: true });
+export const L649 = make({ id: "649", name: "Lotto 6/49", pick: 6, max: 49, drawDays: "Wednesday and Saturday", drawWeekdays: [3, 6], goldBall: true, maxMillions: false });
+export const LMAX = make({ id: "max", name: "Lotto Max", pick: 7, max: 52, drawDays: "Tuesday and Friday", drawWeekdays: [2, 5], goldBall: false, maxMillions: true });
 export const LOTTERIES = [L649, LMAX];
 
 /** Unknown or missing ids are Lotto 6/49 (records from before Lotto Max was added). */

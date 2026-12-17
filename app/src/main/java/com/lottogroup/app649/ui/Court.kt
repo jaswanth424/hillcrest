@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lottogroup.app649.data.AppUser
 import com.lottogroup.app649.data.Assignment
 import com.lottogroup.app649.data.Publication
@@ -89,10 +90,10 @@ fun CourtButton(text: String, lime: Boolean = false, enabled: Boolean = true, on
 
 /** My numbers: lime balls as large as fit on one line. */
 @Composable
-fun BigBalls(numbers: List<Int>, max: Dp = 58.dp) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+fun BigBalls(numbers: List<Int>, max: Dp = 58.dp, result: DrawResult? = null) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val gap = 5.dp
     val n = numbers.size.coerceAtLeast(1)
-    BallRow(numbers, ((maxWidth - gap * (n - 1)) / n).coerceAtMost(max), highlight = true, gap = gap)
+    BallRow(numbers, ((maxWidth - gap * (n - 1)) / n).coerceAtMost(max), highlight = true, gap = gap, result = result)
 }
 
 @Composable
@@ -203,6 +204,8 @@ fun RoundCourt(vm: AppViewModel, me: AppUser, p: Publication) {
     val others = p.assignments.filter { it.uid != me.uid }
         .sortedWith(compareBy<Assignment> { if (p.isOpen && !it.lockedIn) 1 else 0 }.thenBy { it.name.lowercase() })
     val total = p.assignments.size
+    val winning by vm.winning.collectAsStateWithLifecycle()
+    val result = drawResult(p, winning)
     val where = "${p.groupName}, ${p.lotteryDef.name}."
 
     Column(Modifier.fullBleed().background(Court).padding(bottom = 6.dp)) {
@@ -220,8 +223,19 @@ fun RoundCourt(vm: AppViewModel, me: AppUser, p: Publication) {
                     mine.lockedIn -> if (me.isAdmin) "$where Release your lock if you need to change them." else "$where Ask an admin if you need to change them."
                     else -> "$where Change them as often as you like until you lock in."
                 })
+                if (mine != null) BigBalls(mine.numbers, result = result)
+                if (result != null) {
+                    if (result.draw == null) Text("For the draw on ${drawDay(result.date)}. When the winning numbers are added, the ones that match are coloured here.")
+                    else {
+                        if (mine != null) Text("${result.text(mine.numbers)}.", fontWeight = FontWeight.Bold)
+                        Text("Winning numbers for ${drawDay(result.date)}:")
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BallRow(result.winning, 30.dp, plain = true, gap = 4.dp)
+                            Text("Bonus ${two(result.draw.bonus)}", maxLines = 1)
+                        }
+                    }
+                }
                 if (mine != null) {
-                    BigBalls(mine.numbers)
                     if (mine.modified) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Changed ${if (mine.modCount > 1) "${mine.modCount} times" else "once"}. First numbers:")
                         BallRow(mine.originalNumbers, 28.dp, muted = true, gap = 4.dp)
@@ -243,7 +257,7 @@ fun RoundCourt(vm: AppViewModel, me: AppUser, p: Publication) {
                     Text(if (p.isOpen) "${p.lockedCount} of $total locked in" else "$total ${if (total == 1) "member" else "members"}", fontWeight = FontWeight.Bold)
                 }
                 if (others.isEmpty()) Text("Nobody else is in this round.")
-                others.forEach { a -> CrewRow(p, a) { shown = a.uid } }
+                others.forEach { a -> CrewRow(p, a, result) { shown = a.uid } }
                 if (p.isOpen && others.isNotEmpty()) Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                     Dot(true); Text("Locked in", Modifier.padding(end = 10.dp), style = MaterialTheme.typography.bodyMedium)
                     Dot(false); Text("Still choosing", style = MaterialTheme.typography.bodyMedium)
@@ -278,7 +292,7 @@ fun RoundCourt(vm: AppViewModel, me: AppUser, p: Publication) {
         confirmButton = { TextButton(onClick = { vm.lockIn(p, mine); confirmLock = false }) { Text("Lock in") } },
         dismissButton = { TextButton(onClick = { confirmLock = false }) { Text("Cancel") } },
     )
-    p.assignments.firstOrNull { it.uid == shown }?.let { a -> MemberDialog(vm, me, p, a) { shown = null } }
+    p.assignments.firstOrNull { it.uid == shown }?.let { a -> MemberDialog(vm, me, p, a, result?.still()) { shown = null } }
     if (confirmFinal) AlertDialog(
         onDismissRequest = { confirmFinal = false },
         title = { Text("Publish final numbers?") },
@@ -290,25 +304,25 @@ fun RoundCourt(vm: AppViewModel, me: AppUser, p: Publication) {
 
 /** One person's line: small enough to glance over the whole group. */
 @Composable
-private fun CrewRow(p: Publication, a: Assignment, onClick: () -> Unit) {
+private fun CrewRow(p: Publication, a: Assignment, result: DrawResult?, onClick: () -> Unit) {
     val done = !p.isOpen || a.lockedIn
     val state = if (!p.isOpen) "Final" else if (a.lockedIn) "Locked in" else "Still choosing"
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).clearAndSetSemantics {
-            contentDescription = "${a.name}: ${a.numbers.sorted().joinToString()}. $state"
+            contentDescription = "${a.name}: ${a.numbers.sorted().joinToString()}. $state${if (result?.draw != null) ". ${result.text(a.numbers)}" else ""}"
             role = Role.Button
             onClick { onClick(); true }
         }.heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(a.name, Modifier.weight(1f).padding(end = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        BallRow(a.numbers, if (a.numbers.size > 6) 27.dp else 31.dp, highlight = done, plain = true, gap = 3.dp)
+        BallRow(a.numbers, if (a.numbers.size > 6) 27.dp else 31.dp, highlight = done, plain = true, gap = 3.dp, result = result)
     }
 }
 
 /** One member's numbers; an admin can also lock in for them or release their lock. */
 @Composable
-private fun MemberDialog(vm: AppViewModel, me: AppUser, p: Publication, a: Assignment, onDismiss: () -> Unit) {
+private fun MemberDialog(vm: AppViewModel, me: AppUser, p: Publication, a: Assignment, result: DrawResult?, onDismiss: () -> Unit) {
     val self = a.uid == me.uid
     val act = me.isAdmin && p.isOpen
     AlertDialog(
@@ -316,7 +330,8 @@ private fun MemberDialog(vm: AppViewModel, me: AppUser, p: Publication, a: Assig
         title = { Text(a.name) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!p.isOpen || a.lockedIn) BigBalls(a.numbers, 40.dp) else BallRow(a.numbers, if (a.numbers.size > 6) 33.dp else 38.dp, gap = 4.dp)
+                if (!p.isOpen || a.lockedIn) BigBalls(a.numbers, 40.dp, result) else BallRow(a.numbers, if (a.numbers.size > 6) 33.dp else 38.dp, gap = 4.dp)
+                if (result?.draw != null) Text("${result.text(a.numbers)}.")
                 Text(when {
                     !p.isOpen -> "These numbers are final."
                     a.lockedIn -> "Locked in ${day(a.lockedAt)}."

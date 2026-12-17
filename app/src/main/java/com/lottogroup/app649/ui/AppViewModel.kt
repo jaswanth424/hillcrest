@@ -353,6 +353,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- winning numbers ----------
+    /** The tab on Published numbers; null = the lottery of the newest round. */
+    var pubLottery by mutableStateOf<Lottery?>(null)
     /** Which lottery the Winning numbers history shows (and new draws / imports are for). */
     var winningLottery by mutableStateOf(Lotteries.L649)
 

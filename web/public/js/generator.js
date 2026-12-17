@@ -9,7 +9,7 @@
 //     Bigger groups: dealt that many per shuffled deck, so overlap stays low.
 // Throws NotEnoughCombinationsError rather than reuse an old combination.
 
-import { L649 } from "./lotteries.js?v=17";
+import { L649 } from "./lotteries.js?v=19";
 
 export const MIN = 1, MAX = 49, PICK = 6;
 export const FULLY_EXCLUSIVE_LIMIT = Math.floor(MAX / PICK); // 8
