@@ -63,4 +63,32 @@ class PubAlertsTest {
         assertEquals(listOf("a|open"), a.map { it.key })
         assertEquals(0, PubAlerts.decide("me", pubs, seen, false).first.size)
     }
+
+    private val maxNums = listOf(44, 4, 12, 24, 37, 41, 52)
+
+    @Test
+    fun lottoMaxRoundsAlertWithAll7Numbers() {
+        val (a, seen) = PubAlerts.decide("me", listOf(pub(numbers = maxNums)), setOf("max|ready"), false)
+        assertEquals(listOf("p1|open"), a.map { it.key })
+        assertEquals("04 12 24 37 41 44 52", a[0].body.substringBefore('\n'))
+        val f = PubAlerts.decide("me", listOf(pub("final", locked = true, numbers = maxNums)), seen, false).first
+        assertEquals(listOf("p1|final"), f.map { it.key })
+    }
+
+    @Test
+    fun firstCheckThatIncludesLottoMaxSkipsOldRounds() {
+        val old = PubAlerts.Pub("old", "G", "final", "adm", maxNums, true)
+        val wait = PubAlerts.Pub("wait", "G", "open", "adm", maxNums, false)
+        val six = PubAlerts.Pub("six", "G", "final", "adm", nums, true)
+        val (a, seen) = PubAlerts.decide("me", listOf(old, wait, six), setOf("x|final"), false)
+        assertEquals(listOf("wait|open", "six|final"), a.map { it.key })
+        assertEquals(0, PubAlerts.decide("me", listOf(old, wait, six), seen, false).first.size)
+        val done = wait.copy(status = "final", myLockedIn = true)
+        assertEquals(listOf("wait|final"), PubAlerts.decide("me", listOf(old, done, six), seen, false).first.map { it.key })
+    }
+
+    @Test
+    fun aCheckWithNoRoundsYetDoesNotCountAsTheFirstLottoMaxCheck() {
+        assertEquals(emptySet<String>(), PubAlerts.decide("me", emptyList(), emptySet(), false).second)
+    }
 }

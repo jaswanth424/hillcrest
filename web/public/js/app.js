@@ -8,16 +8,16 @@ import {
   getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, query, where, orderBy, limit, writeBatch,
   serverTimestamp, arrayRemove, deleteField, getDocs, getDoc, setDoc, updateDoc, Timestamp,
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
-import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=19";
-import { parseDrawText } from "./drawparser.js?v=19";
-import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=19";
-import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=19";
-import { decideAlerts } from "./pubalerts.js?v=19";
-import { torontoDay, nextDrawDate, matched } from "./drawmatch.js?v=19";
-import { sessionAction } from "./session.js?v=19";
-import { initSplit } from "./split.js?v=19";
-import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=19";
-import { generate, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=19";
+import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=20";
+import { parseDrawText } from "./drawparser.js?v=20";
+import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=20";
+import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=20";
+import { decideAlerts } from "./pubalerts.js?v=20";
+import { torontoDay, nextDrawDate, matched } from "./drawmatch.js?v=20";
+import { sessionAction } from "./session.js?v=20";
+import { initSplit } from "./split.js?v=20";
+import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=20";
+import { generate, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=20";
 
 // tools/demo/run.mjs sets LOTTO_DEMO to run against the local Firebase emulators instead of the live project.
 const demo = ["localhost", "127.0.0.1"].includes(location.hostname) ? globalThis.LOTTO_DEMO : null;
@@ -31,7 +31,7 @@ if (demo) {
 
 // A browser can still hold an index.html from before SplitBill: add what that page lacks.
 if (!document.querySelector('link[href^="split.css"]')) {
-  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=19" }));
+  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=20" }));
 }
 
 const ROLES = { admin: "Admin", trusted: "Trusted user", guest: "Guest user" };

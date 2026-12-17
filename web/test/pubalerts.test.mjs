@@ -56,3 +56,31 @@ test("first run shows only rounds still waiting for me", () => {
   assert.deepEqual(keys(r), ["a|open"]);
   assert.equal(decideAlerts("me", pubs, r.seen, false).alerts.length, 0);
 });
+
+const maxNums = [44, 4, 12, 24, 37, 41, 52];
+
+test("Lotto Max rounds alert with all 7 numbers", () => {
+  const seen = new Set(["max|ready"]);
+  const r = decideAlerts("me", [pub({ numbers: maxNums })], seen, false);
+  assert.deepEqual(keys(r), ["p1|open"]);
+  assert.equal(r.alerts[0].body.split("\n")[0], "04 12 24 37 41 44 52");
+  const f = decideAlerts("me", [pub({ numbers: maxNums, status: "final", locked: true })], r.seen, false);
+  assert.deepEqual(keys(f), ["p1|final"]);
+});
+
+test("first check that includes Lotto Max skips old rounds, 6/49 is unaffected", () => {
+  const pubs = [
+    { id: "old", groupName: "G", status: "final", adminUid: "adm", myNumbers: maxNums, myLockedIn: true },
+    { id: "wait", groupName: "G", status: "open", adminUid: "adm", myNumbers: maxNums, myLockedIn: false },
+    { id: "six", groupName: "G", status: "final", adminUid: "adm", myNumbers: nums, myLockedIn: true },
+  ];
+  const r = decideAlerts("me", pubs, new Set(["x|final"]), false);
+  assert.deepEqual(keys(r), ["wait|open", "six|final"]);
+  assert.equal(decideAlerts("me", pubs, r.seen, false).alerts.length, 0);
+  pubs[1] = { ...pubs[1], status: "final", myLockedIn: true };
+  assert.deepEqual(keys(decideAlerts("me", pubs, r.seen, false)), ["wait|final"]);
+});
+
+test("a check with no rounds yet doesn't count as the first Lotto Max check", () => {
+  assert.equal(decideAlerts("me", [], new Set(), false).seen.size, 0);
+});

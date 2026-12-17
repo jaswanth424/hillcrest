@@ -10,7 +10,7 @@ import {
 import {
   SHOPS, CURRENCIES, MAX_NAME, codeFrom, splitId, parseCode, toCents, initials, calc as calcShares, rankPeople,
   directoryChanges, shopFromReceipt, parseReceipt, nearbyShops, NEAR_M, WIDER_M,
-} from "./splitlogic.js?v=19";
+} from "./splitlogic.js?v=20";
 
 const QR_LIB = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js";
 const SCAN_LIB = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";

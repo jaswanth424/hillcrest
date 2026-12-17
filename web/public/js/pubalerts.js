@@ -7,6 +7,12 @@
 //   "<id>|released" the admin released the member's lock (tracked with "<id>|locked").
 // The admin who sent the round gets nothing for it. On the very first check on a device (firstRun)
 // only open rounds the member hasn't locked in yet are shown; older events are just remembered.
+// Lotto Max rounds used to be skipped, so the first check that includes them treats them the same way
+// (MAX_READY in `seen` marks it done).
+import { LOTTERIES, LMAX } from "./lotteries.js?v=20";
+
+const MAX_READY = "max|ready";
+const SIZES = LOTTERIES.map((l) => l.pick);
 
 export const numbersText = (n) => [...n].sort((a, b) => a - b).map((x) => String(x).padStart(2, "0")).join(" ");
 
@@ -26,9 +32,11 @@ export const releasedAlert = (id, group, n) => ({
 /** pubs: [{id, groupName, status, adminUid, myNumbers|null, myLockedIn}] → {alerts, seen} */
 export function decideAlerts(uid, pubs, seen, firstRun) {
   const out = [], next = new Set(seen);
+  if (pubs.length) next.add(MAX_READY);
   for (const p of pubs) {
     const n = p.myNumbers;
-    if (!Array.isArray(n) || n.length !== 6 || p.adminUid === uid) continue;
+    if (!Array.isArray(n) || !SIZES.includes(n.length) || p.adminUid === uid) continue;
+    const catchUp = firstRun || (n.length === LMAX.pick && !seen.has(MAX_READY));
     const isOpen = p.status === "open";
     const events = [];
     if (isOpen) {
@@ -42,7 +50,7 @@ export function decideAlerts(uid, pubs, seen, firstRun) {
     for (const e of events) {
       if (next.has(e.key)) continue;
       next.add(e.key);
-      if (!firstRun || (e.key.endsWith("|open") && !p.myLockedIn)) out.push(e);
+      if (!catchUp || (e.key.endsWith("|open") && !p.myLockedIn)) out.push(e);
     }
     if (!isOpen) next.add(`${p.id}|open`);
   }
