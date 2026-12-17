@@ -8,16 +8,16 @@ import {
   getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, query, where, orderBy, limit, writeBatch,
   serverTimestamp, arrayRemove, deleteField, getDocs, getDoc, setDoc, updateDoc, Timestamp,
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
-import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=20";
-import { parseDrawText } from "./drawparser.js?v=20";
-import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=20";
-import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=20";
-import { decideAlerts } from "./pubalerts.js?v=20";
-import { torontoDay, nextDrawDate, matched } from "./drawmatch.js?v=20";
-import { sessionAction } from "./session.js?v=20";
-import { initSplit } from "./split.js?v=20";
-import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=20";
-import { generate, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=20";
+import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=21";
+import { parseDrawText } from "./drawparser.js?v=21";
+import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=21";
+import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=21";
+import { decideAlerts } from "./pubalerts.js?v=21";
+import { torontoDay, nextDrawDate, matched } from "./drawmatch.js?v=21";
+import { sessionAction } from "./session.js?v=21";
+import { initSplit } from "./split.js?v=21";
+import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=21";
+import { generate, combosToRelease, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=21";
 
 // tools/demo/run.mjs sets LOTTO_DEMO to run against the local Firebase emulators instead of the live project.
 const demo = ["localhost", "127.0.0.1"].includes(location.hostname) ? globalThis.LOTTO_DEMO : null;
@@ -31,7 +31,7 @@ if (demo) {
 
 // A browser can still hold an index.html from before SplitBill: add what that page lacks.
 if (!document.querySelector('link[href^="split.css"]')) {
-  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=20" }));
+  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=21" }));
 }
 
 const ROLES = { admin: "Admin", trusted: "Trusted user", guest: "Guest user" };
@@ -530,6 +530,19 @@ const A = {
     b.set(doc(collection(db, "auditLog")), auditDoc("NUMBERS_FINALIZED", `${pub.groupName} (${pub.lottery.name}): ${pub.assignmentList.length} members, publication ${pub.id}`));
     await b.commit();
   },
+
+  /** Deletes a round for good and releases the combinations only it reserved. The audit entry keeps the numbers. */
+  async deleteRound(pub, otherPubs) {
+    const used = (await getDocs(collection(db, "usedCombos"))).docs.map((d) => ({ key: d.id, pubId: d.data().pubId }));
+    const keysOf = (p) => p.assignmentList.map((a) => comboKey(a.numbers));
+    const others = otherPubs.filter((p) => !p.isOpen && p.id !== pub.id).map((p) => ({ id: p.id, keys: keysOf(p) }));
+    const release = combosToRelease(pub.id, keysOf(pub), used, others);
+    const b = writeBatch(db);
+    b.delete(doc(db, "publications", pub.id));
+    release.forEach((k) => b.delete(doc(db, "usedCombos", k)));
+    b.set(doc(collection(db, "auditLog")), auditDoc("ROUND_DELETED", `${pub.groupName} (${pub.lottery.name}), ${pub.isOpen ? "in review" : "final"}, publication ${pub.id}: ${pub.assignmentList.map((a) => `${a.name} ${comboKey(a.numbers)}`).join(", ")}. ${release.length} combinations released`));
+    await b.commit();
+  },
 };
 
 // ---------------------------------------------------------------- routing & rendering
@@ -927,8 +940,20 @@ function viewGroup(main, id) {
 function viewPub(main, id) {
   const p = S.pubs.find((x) => x.id === id);
   if (!p) { main.innerHTML = `<h1>Numbers</h1><p class="muted">Loading… If this stays empty, this round isn't available to you.</p>`; return; }
-  main.innerHTML = `${roundHtml(p)}<p class="small muted" style="padding-top:16px">Sent ${fmt(p.createdAt)} by ${esc(p.adminName)}.${!p.isOpen && p.finalizedAt ? ` Final numbers published ${fmt(p.finalizedAt)} by ${esc(p.finalizedByName)}.` : ""} Round ${esc(p.id)}.</p>`;
+  main.innerHTML = `${roundHtml(p)}<p class="small muted" style="padding-top:16px">Sent ${fmt(p.createdAt)} by ${esc(p.adminName)}.${!p.isOpen && p.finalizedAt ? ` Final numbers published ${fmt(p.finalizedAt)} by ${esc(p.finalizedByName)}.` : ""} Round ${esc(p.id)}.</p>
+    ${isAdmin(S.me) ? `<p style="padding-top:8px"><button class="btn danger block" id="delRound" data-busy-disable>Delete this round</button></p>` : ""}`;
   bindRound(main, p);
+  const del = $("#delRound");
+  if (del) del.onclick = () => modal({
+    title: "Delete this round?",
+    body: `<p>${esc(p.groupName)}, ${esc(p.lottery.name)}, ${p.isOpen ? "sent" : "published"} ${fmt(p.finalizedAt || p.createdAt)}.</p>
+      <p>It disappears for everyone and can't be brought back.${p.isOpen ? "" : " Its combinations can be generated again, so don't delete a round you bought tickets for."}</p>`,
+    ok: "Delete round",
+    onOk: async () => {
+      const ok = await run(() => A.deleteRound(p, S.pubs).then(() => true), "Round deleted");
+      if (ok && route()[1] === p.id) go("pubs");
+    },
+  });
 }
 
 async function finalizePub(p) {

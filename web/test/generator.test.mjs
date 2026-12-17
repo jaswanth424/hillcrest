@@ -1,7 +1,7 @@
 // Run with:  node --test web/test
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generate, comboKey, parseKey, validate, NotEnoughCombinationsError } from "../public/js/generator.js";
+import { generate, combosToRelease, comboKey, parseKey, validate, NotEnoughCombinationsError } from "../public/js/generator.js";
 
 function seeded(seed) {
   let s = seed >>> 0 || 1;
@@ -91,4 +91,13 @@ test("Lotto Max: validation and keys", () => {
   const first = generate(1, new Set(), { lottery: LMAX })[0];
   const again = generate(1, new Set([comboKey(first)]), { lottery: LMAX })[0];
   assert.notEqual(comboKey(first), comboKey(again));
+});
+
+test("deleting a round releases only combinations no other final round has", () => {
+  // r1 reserved a, b and old (an earlier number); r2 reused b; c was reserved by r2 and reused by r1; d by a deleted round.
+  const u = (o) => Object.entries(o).map(([key, pubId]) => ({ key, pubId }));
+  const r3 = { id: "r3", keys: ["x"] };
+  assert.deepEqual(combosToRelease("r1", ["a", "b", "c", "d"], u({ a: "r1", b: "r1", old: "r1", c: "r2", d: "gone", x: "r3" }), [{ id: "r2", keys: ["b", "c"] }, r3]), ["a", "old", "d"]);
+  // Once r1 is gone too, deleting r2 releases what r1 had reserved.
+  assert.deepEqual(combosToRelease("r2", ["b", "c"], u({ b: "r1", c: "r2", x: "r3" }), [r3]), ["b", "c"]);
 });

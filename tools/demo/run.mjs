@@ -65,10 +65,13 @@ await put("publications/demoRound", {
 await put("winningNumbers/demoDraw", { lottery: "649", drawDate: day(48), numbers: [4, 13, 21, 29, 37, 44], comboKey: "04-13-21-29-37-44", bonus: 8, goldenBall: "", encore: "0123456", maxMillions: [], updatedAt: ago(40) });
 
 // Final rounds: 6/49 and Lotto Max with their draw added (some numbers match), and a 6/49 one still waiting for its draw.
-const finalRound = (id, lot, h, nums) => put(`publications/${id}`, {
+const finalRound = async (id, lot, h, nums) => {
+  for (const [i, n] of nums.entries()) await put(`usedCombos/${key(n)}`, { pubId: id, uid: people[i], groupId: "demoGroup", lottery: lot.id, type: "final", at: ago(h) });
+  await put(`publications/${id}`, {
   lottery: lot.id, groupId: "demoGroup", groupName: "Hillcrest Demo", adminUid: "demoAlex", adminName: name.demoAlex, memberIds: people, status: "final", createdAt: ago(h + 5), finalizedAt: ago(h), finalizedByName: name.demoAlex,
   assignments: Object.fromEntries(people.map((p, i) => [p, { name: name[p], numbers: nums[i], originalNumbers: nums[i], comboKey: key(nums[i]), modified: false, modCount: 0, lockedIn: true, lockedAt: ago(h + 1) }])),
-});
+  });
+};
 const drawn = (id, lot, h, numbers, bonus) => put(`winningNumbers/${id}`, { lottery: lot.id, drawDate: nextDrawDate(lot, torontoDay(ago(h))), numbers, comboKey: key(numbers), bonus, goldenBall: "", encore: "7654321", maxMillions: [], updatedAt: ago(1) });
 await finalRound("demoFinal649", L649, 200, [[2, 10, 18, 26, 34, 42], [4, 12, 20, 28, 36, 44], [6, 14, 22, 30, 38, 46], [8, 16, 24, 32, 40, 48]]);
 await drawn("demoDraw649", L649, 200, [4, 18, 26, 34, 36, 47], 8);

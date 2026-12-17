@@ -57,7 +57,7 @@ service cloud.firestore {
     match /publications/{pubId} {
       allow read: if isAdmin() || (isApproved() && request.auth.uid in resource.data.memberIds);
       allow create: if isAdmin() && request.resource.data.adminUid == request.auth.uid;
-      allow delete: if false; // publications are permanent
+      allow delete: if isAdmin(); // a round sent or published by mistake; the app writes an audit entry
       allow update: if isAdmin() || isMemberEdit();
     }
 
@@ -80,12 +80,15 @@ service cloud.firestore {
         && after.comboKey is string;
     }
 
-    // ---------- every combination in a final publication: create-only, so never reusable ----------
+    // ---------- every combination in a final publication: never overwritten, so never reusable ----------
+    // Released only together with (or after) deleting the round that reserved it.
     match /usedCombos/{comboKey} {
       allow get: if isApproved();   // lets a member check one combination before choosing it
       allow list: if isAdmin();
       allow create: if isAdmin();
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isAdmin()
+        && !existsAfter(/databases/$(database)/documents/publications/$(resource.data.pubId));
     }
 
     // ---------- users removed permanently by an admin ----------

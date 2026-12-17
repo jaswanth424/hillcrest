@@ -124,4 +124,14 @@ class NumberGeneratorTest {
         val again = NumberGenerator.generate(1, setOf(NumberGenerator.key(first)), Random(3), lottery = max).single()
         assertFalse(first == again)
     }
+
+    @Test
+    fun deletingARoundReleasesOnlyCombinationsNoOtherFinalRoundHas() {
+        // r1 reserved a, b and old (an earlier number); r2 reused b; c was reserved by r2 and reused by r1; d by a deleted round.
+        val used = mapOf("a" to "r1", "b" to "r1", "old" to "r1", "c" to "r2", "d" to "gone", "x" to "r3")
+        val others = mapOf("r2" to listOf("b", "c"), "r3" to listOf("x"))
+        assertEquals(listOf("a", "old", "d"), NumberGenerator.combosToRelease("r1", listOf("a", "b", "c", "d"), used, others))
+        // Once r1 is gone too, deleting r2 releases what r1 had reserved.
+        assertEquals(listOf("b", "c"), NumberGenerator.combosToRelease("r2", listOf("b", "c"), mapOf("b" to "r1", "c" to "r2", "x" to "r3"), mapOf("r3" to listOf("x"))))
+    }
 }

@@ -95,4 +95,14 @@ object NumberGenerator {
         }
         return result
     }
+
+    /**
+     * Reserved combinations to release when a round is deleted: the ones it reserved or used, unless
+     * another final round still has them. used: key to the round that reserved it; others: the other
+     * final rounds (id to keys).
+     */
+    fun combosToRelease(roundId: String, roundKeys: List<String>, used: Map<String, String>, others: Map<String, List<String>>): List<String> =
+        used.filter { (key, pubId) -> pubId == roundId || key in roundKeys }
+            .filter { (key, pubId) -> pubId !in others && others.values.none { key in it } }
+            .keys.toList()
 }

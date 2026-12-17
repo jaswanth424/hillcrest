@@ -20,8 +20,8 @@ import kotlinx.coroutines.tasks.await
  *  users/{uid}            profile, role, status, permissions, fcmTokens
  *  groups/{id}            name, memberIds, memberNames
  *  winningNumbers/{id}    historical draws
- *  publications/{id}      published combinations (permanent history)
- *  usedCombos/{comboKey}  every combination ever published; create-only, so a key can never be reused
+ *  publications/{id}      published combinations (an admin can delete a round)
+ *  usedCombos/{comboKey}  every combination in a final round; released only when that round is deleted
  *  auditLog/{id}          audit trail
  *  removedUsers/{uid}     users an admin deleted permanently; blocks them from re-creating a profile
  */
@@ -392,6 +392,20 @@ class Repo(private val onListenError: (Exception) -> Unit) {
             )
         }
         batch.set(audit.document(), auditMap("NUMBERS_FINALIZED", by, "${pub.groupName} (${pub.lotteryDef.name}): ${pub.assignments.size} members, publication ${pub.id}"))
+        batch.commit().await()
+    }
+
+    /** Admin only: deletes a round for good and releases the combinations only it reserved. The audit entry keeps the numbers. */
+    suspend fun deleteRound(pub: Publication, allPubs: List<Publication>, by: AppUser) {
+        fun keysOf(p: Publication) = p.assignments.map { NumberGenerator.key(it.numbers) }
+        val used = usedCombos.get().await().documents.associate { it.id to it.getString("pubId").orEmpty() }
+        val others = allPubs.filter { !it.isOpen && it.id != pub.id }.associate { it.id to keysOf(it) }
+        val release = NumberGenerator.combosToRelease(pub.id, keysOf(pub), used, others)
+        val batch = db.batch()
+        batch.delete(publications.document(pub.id))
+        release.forEach { batch.delete(usedCombos.document(it)) }
+        val numbers = pub.assignments.joinToString { "${it.name} ${NumberGenerator.key(it.numbers)}" }
+        batch.set(audit.document(), auditMap("ROUND_DELETED", by, "${pub.groupName} (${pub.lotteryDef.name}), ${if (pub.isOpen) "in review" else "final"}, publication ${pub.id}: $numbers. ${release.size} combinations released"))
         batch.commit().await()
     }
 

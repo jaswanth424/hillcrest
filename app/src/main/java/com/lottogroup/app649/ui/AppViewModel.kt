@@ -554,5 +554,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Admin only: deletes a round for good and releases its combinations. */
+    fun deleteRound(pub: Publication) {
+        val by = me ?: return
+        if (!by.isAdmin) return
+        run("Round deleted") { it.deleteRound(pub, publications.value, by); closeIf(Screen.PublicationDetail(pub.id)) }
+    }
+
     fun canSeeMembers(u: AppUser) = u.can(Perms.VIEW_GROUP_MEMBERS)
 }

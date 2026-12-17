@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -241,13 +243,35 @@ fun GroupDetailScreen(vm: AppViewModel, me: AppUser, groupId: String, onBack: ()
 fun PublicationDetailScreen(vm: AppViewModel, me: AppUser, pubId: String, onBack: () -> Unit) {
     val pubs by vm.publications.collectAsStateWithLifecycle()
     val p = pubs.firstOrNull { it.id == pubId }
+    var confirmDelete by remember { mutableStateOf(false) }
     Page("Numbers", onBack, band = { if (p != null) RoundCourt(vm, me, p) else PageBand("Numbers") }) {
         if (p == null) item { Muted("Loading… If this stays empty, this round isn't available to you.") }
         else item {
             val final = if (!p.isOpen && p.finalizedAt != null) " Final numbers published ${fmt(p.finalizedAt)} by ${p.finalizedByName}." else ""
             Text("Sent ${fmt(p.createdAt)} by ${p.adminName}.$final Round ${p.id}.", style = MaterialTheme.typography.bodySmall, color = Soft)
         }
+        if (p != null && me.isAdmin) item {
+            OutlinedButton(
+                enabled = !vm.busy,
+                onClick = { confirmDelete = true },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Delete this round") }
+        }
     }
+    if (confirmDelete && p != null) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete this round?") },
+        text = {
+            Text(
+                "${p.groupName}, ${p.lotteryDef.name}, ${if (p.isOpen) "sent" else "published"} ${fmt(p.finalizedAt ?: p.createdAt)}.\n\n" +
+                    "It disappears for everyone and can't be brought back." +
+                    if (p.isOpen) "" else " Its combinations can be generated again, so don't delete a round you bought tickets for."
+            )
+        },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; vm.deleteRound(p) }) { Text("Delete round", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+    )
 }
 
 /** Full-width dialog so the whole grid (1–49, or 1–52 for Lotto Max) is always visible. */

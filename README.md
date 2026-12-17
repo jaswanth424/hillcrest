@@ -204,9 +204,15 @@ combination. If the combination was in an earlier final publication or a previou
 warns them and asks them to confirm before saving it (the audit trail records that they did).
 The admin's generated numbers still always avoid past and published combinations.
 
+### Deleting a round
+An admin can open a round and choose **Delete this round** (in review or final), for example after a
+test. It disappears for everyone and can't be brought back. The combinations of a final round are
+released, so they can be generated again, unless another final round also has them or they were drawn
+in the past. The audit trail keeps who deleted it and everyone's numbers.
+
 ### How "never reuse a combination" is enforced
 Every combination in a final publication is stored as a document `usedCombos/{01-08-15-22-30-41}`.
-The security rules allow **creating** these documents but never overwriting or deleting them, and
+The security rules allow **creating** these documents but never overwriting them, and
 they're written in the same atomic batch that finalizes the publication. So if two admins finalize
 rounds containing the same combination at the same moment, the second one fails instead of reusing
 it. A combination a member knowingly reused is already in `usedCombos`, so finalizing skips it.
@@ -285,7 +291,7 @@ Rules tests: `npm install` once and then `npm test` in `tests/rules` (needs Java
 | `winningNumbers/{id}` | lottery (`649` / `max`; missing = 6/49), drawDate, numbers, bonus, goldenBall (6/49), encore, maxMillions (Lotto Max: keys like `01-05-…`) |
 | `publications/{id}` | lottery (`649` / `max`; missing = 6/49), groupId, groupName, createdAt, adminUid/adminName, memberIds, assignments (per member: numbers, originalNumbers, modified, modCount, lockedIn), status (`open` / `final`), finalizedAt/finalizedByName |
 | `removedUsers/{uid}` | users an admin deleted permanently; stops them registering again with that account |
-| `usedCombos/{key}` | every combination in a final publication; create-only |
+| `usedCombos/{key}` | every combination in a final publication; deleted only together with its round |
 | `auditLog/{id}` | action, by, time, details |
 
 ## Notes

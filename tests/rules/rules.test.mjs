@@ -1,4 +1,4 @@
-// Security rules tests (SplitBill part, plus shared profiles). Run `npm test` in this folder: it starts the Firestore emulator (needs Java 21+).
+// Security rules tests (SplitBill part, shared profiles, deleting rounds). Run `npm test` in this folder: it starts the Firestore emulator (needs Java 21+).
 import { readFileSync } from 'node:fs';
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -162,4 +162,19 @@ test('settling: confirmed payments can be undone only by the payer', async () =>
   await no(updateDoc(splitRef(friend, 'friend'), { status: 'owes' }));
   await no(updateDoc(splitRef(payer, 'friend'), { name: 'Other' }));
   await ok(updateDoc(splitRef(payer, 'friend'), { status: 'owes', requestedAt: 0, declinedAt: 0 }));
+});
+
+test('deleting a round: admins only, and its combinations are released only with it', async () => {
+  const KEY = '01-02-03-04-05-06';
+  await env.withSecurityRulesDisabled(async c => {
+    await setDoc(doc(c.firestore(), 'publications', 'r1'), { memberIds: ['friend'], adminUid: 'boss', status: 'final', assignments: {} });
+    await setDoc(doc(c.firestore(), 'usedCombos', KEY), { pubId: 'r1' });
+  });
+  const round = db => doc(db, 'publications', 'r1'), combo = db => doc(db, 'usedCombos', KEY);
+  const both = db => { const b = writeBatch(db); b.delete(round(db)); b.delete(combo(db)); return b.commit(); };
+  await no(deleteDoc(round(friend)));
+  await no(both(friend));
+  await no(deleteDoc(combo(admin))); // the round still exists
+  await no(updateDoc(combo(admin), { pubId: 'other' }));
+  await ok(both(admin));
 });

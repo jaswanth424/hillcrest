@@ -9,7 +9,16 @@
 //     Bigger groups: dealt that many per shuffled deck, so overlap stays low.
 // Throws NotEnoughCombinationsError rather than reuse an old combination.
 
-import { L649 } from "./lotteries.js?v=20";
+import { L649 } from "./lotteries.js?v=21";
+
+/**
+ * Reserved combinations to release when a round is deleted: the ones it reserved or used, unless
+ * another final round still has them. used: [{key, pubId}], others: the other final rounds [{id, keys}].
+ */
+export const combosToRelease = (roundId, roundKeys, used, others) => used
+  .filter((u) => u.pubId === roundId || roundKeys.includes(u.key))
+  .filter((u) => !others.some((o) => o.id === u.pubId || o.keys.includes(u.key)))
+  .map((u) => u.key);
 
 export const MIN = 1, MAX = 49, PICK = 6;
 export const FULLY_EXCLUSIVE_LIMIT = Math.floor(MAX / PICK); // 8
