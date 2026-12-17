@@ -1,0 +1,1465 @@
+// Lotto Group 6/49 — web app (Lotto 6/49 and Lotto Max). Same Firebase project, data model and security rules as the Android app.
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js";
+import {
+  getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  sendPasswordResetEmail, signOut, deleteUser,
+} from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
+import {
+  getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, query, where, orderBy, limit, writeBatch,
+  serverTimestamp, arrayRemove, deleteField, getDocs, getDoc, setDoc, updateDoc, Timestamp,
+} from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
+import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=16";
+import { parseDrawText } from "./drawparser.js?v=16";
+import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=16";
+import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=16";
+import { decideAlerts } from "./pubalerts.js?v=16";
+import { sessionAction } from "./session.js?v=16";
+import { initSplit } from "./split.js?v=16";
+import { generate, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=16";
+
+// tools/demo/run.mjs sets LOTTO_DEMO to run against the local Firebase emulators instead of the live project.
+const demo = ["localhost", "127.0.0.1"].includes(location.hostname) ? globalThis.LOTTO_DEMO : null;
+const fbApp = initializeApp(demo ? demo.config : firebaseConfig);
+const auth = getAuth(fbApp);
+const db = getFirestore(fbApp);
+if (demo) {
+  connectAuthEmulator(auth, demo.authUrl, { disableWarnings: true });
+  connectFirestoreEmulator(db, demo.host, demo.firestorePort);
+}
+
+// A browser can still hold an index.html from before SplitBill: add what that page lacks.
+if (!document.querySelector('link[href^="split.css"]')) {
+  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=16" }));
+}
+
+const ROLES = { admin: "Admin", trusted: "Trusted user", guest: "Guest user" };
+// Past winning numbers used to be a permission too; every approved user can now see them.
+const PERMS = [
+  ["viewGroupMembers", "View member list of assigned groups"],
+];
+
+// ---------------------------------------------------------------- state
+const S = {
+  session: "loading", // loading | error | signedOut | missing | removed | ready
+  me: null,
+  users: [], groups: [], pubs: [], winning: [], audit: [],
+  draftLottery: L649, // the lottery the admin is generating numbers for
+  draft: null, draftGroupId: null,
+  busy: 0,
+};
+let roleUnsubs = [];
+let meUnsub = null;
+let accessKey = null;
+
+// ---------------------------------------------------------------- helpers
+const $ = (sel) => document.querySelector(sel);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const two = (n) => String(n).padStart(2, "0");
+const toDate = (ts) => (ts && typeof ts.toDate === "function" ? ts.toDate() : null);
+const fmt = (ts) => {
+  const d = toDate(ts);
+  if (!d) return "—";
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const byName = (a, b) => (a.name || "").toLowerCase().localeCompare((b.name || "").toLowerCase());
+const newestFirst = (a, b) => (toDate(b.createdAt)?.getTime() ?? Infinity) - (toDate(a.createdAt)?.getTime() ?? Infinity);
+
+const isApproved = (u) => u && u.status === "approved";
+const isAdmin = (u) => isApproved(u) && u.role === "admin";
+const can = (u, perm) => isAdmin(u) || (u && u.role === "trusted" && u.permissions?.[perm] === true);
+
+function toast(msg) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = msg;
+  $("#toasts").appendChild(el);
+  setTimeout(() => el.remove(), 4500);
+}
+
+function friendly(e) {
+  const code = e?.code || "";
+  if (code === "permission-denied") return "Not allowed: you don't have permission for this action.";
+  if (code === "unavailable") return "You appear to be offline. Try again.";
+  if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") return "Wrong e-mail or password.";
+  if (code === "auth/email-already-in-use") return "That e-mail is already registered. Sign in instead.";
+  if (code === "auth/weak-password") return "Password must be at least 6 characters.";
+  if (code === "auth/invalid-email") return "Enter a valid e-mail.";
+  if (code === "auth/too-many-requests") return "Too many attempts. Wait a moment and try again.";
+  return e?.message || String(e);
+}
+
+function setBusy(delta) {
+  S.busy = Math.max(0, S.busy + delta);
+  $("#progress").hidden = S.busy === 0;
+  document.querySelectorAll("[data-busy-disable]").forEach((b) => (b.disabled = S.busy > 0));
+}
+
+async function run(fn, success) {
+  setBusy(1);
+  try {
+    const r = await fn();
+    if (success) toast(success);
+    return r;
+  } catch (e) {
+    console.error(e);
+    toast(friendly(e));
+    return undefined;
+  } finally {
+    setBusy(-1);
+  }
+}
+
+function modal({ title, body, ok = "OK", cancel = "Cancel", onOk, wide }) {
+  const root = $("#modalRoot");
+  root.innerHTML = `<div class="modal-back"><div class="modal"${wide ? ' style="max-width:460px"' : ""}>
+    <h3>${esc(title)}</h3><div class="modal-body">${body}</div>
+    <div class="actions">${cancel ? `<button class="btn link" data-m="cancel">${esc(cancel)}</button>` : ""}
+    <button class="btn" data-m="ok">${esc(ok)}</button></div></div></div>`;
+  const close = () => (root.innerHTML = "");
+  root.querySelector('[data-m="ok"]').onclick = async () => {
+    const keep = onOk ? await onOk(root) : false;
+    if (!keep) close();
+  };
+  const c = root.querySelector('[data-m="cancel"]');
+  if (c) c.onclick = close;
+  return root;
+}
+const alertBox = (msg) => modal({ title: "Attention", body: `<p>${esc(msg)}</p>`, cancel: null });
+
+const balls = (nums, cls = "") => `<div class="balls">${sortNums(nums).map((n) => `<span class="ball ${cls}">${two(n)}</span>`).join("")}</div>`;
+
+/** Grid of 1..lottery.max (49 for 6/49, 52 for Lotto Max), 7 per row. */
+function pickerHtml(id, selected, lottery = L649) {
+  let h = `<div class="picker" data-picker="${id}">`;
+  for (let n = 1; n <= lottery.max; n++) h += `<button type="button" data-n="${n}" class="${selected.has(n) ? "on" : ""}">${two(n)}</button>`;
+  return h + `</div><div class="small muted" data-picker-count="${id}">${selected.size} of ${lottery.pick} selected</div>`;
+}
+/** Wires a number picker; `selected` is a Set that is updated in place. */
+function bindPicker(container, id, selected, onChange, pick = 6) {
+  const grid = container.querySelector(`[data-picker="${id}"]`);
+  const count = container.querySelector(`[data-picker-count="${id}"]`);
+  grid.addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-n]");
+    if (!b) return;
+    const n = Number(b.dataset.n);
+    if (selected.has(n)) selected.delete(n);
+    else if (selected.size < pick) selected.add(n);
+    b.classList.toggle("on", selected.has(n));
+    count.textContent = `${selected.size} of ${pick} selected`;
+    onChange?.();
+  });
+}
+
+// ---------------------------------------------------------------- data
+const fromUser = (d) => ({ uid: d.id, permissions: {}, ...d.data({ serverTimestamps: "estimate" }) });
+const fromDoc = (d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) });
+const fromPub = (d) => {
+  const x = fromDoc(d);
+  const a = x.assignments || {};
+  x.assignmentList = Object.entries(a).map(([uid, v]) => ({ uid, ...v })).sort(byName);
+  x.isOpen = x.status === "open";
+  x.lottery = lotteryOf(x.lottery); // publications from before Lotto Max are Lotto 6/49
+  x.lockedCount = x.assignmentList.filter((m) => m.lockedIn).length;
+  x.allLockedIn = x.assignmentList.length > 0 && x.lockedCount === x.assignmentList.length;
+  x.statusLabel = x.isOpen ? `Waiting for confirmations (${x.lockedCount}/${x.assignmentList.length} locked in)` : "Final";
+  return x;
+};
+/** Winning draw: lottery object, MAXMILLIONS sets (stored as keys) and every winning combination key. */
+const fromWinning = (d) => {
+  const x = fromDoc(d);
+  x.lottery = lotteryOf(x.lottery);
+  x.maxMillionsSets = (x.maxMillions || []).map(parseKey);
+  x.comboKeys = [x.numbers, ...x.maxMillionsSets].filter((n) => Array.isArray(n) && n.length).map(comboKey);
+  return x;
+};
+
+function listen(q, map, key, sort) {
+  return onSnapshot(q, (snap) => {
+    let list = snap.docs.map(map);
+    if (sort) list.sort(sort);
+    S[key] = list;
+    if (key === "pubs") checkPubAlerts(list);
+    if (key === "users") splitBill.onUsers(list);
+    scheduleRender();
+  }, (e) => { console.error(e); toast(friendly(e)); S[key] = []; scheduleRender(); });
+}
+
+// ---------------------------------------------------------------- "your numbers" notifications
+// While the site is open (any tab), a member gets a browser notification with their own numbers
+// when a round is sent, the final numbers are published, or their lock is released.
+let swReg = null;
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").then((r) => { swReg = r; }).catch((e) => console.warn("Service worker:", e));
+}
+const notifySupported = () => "Notification" in window;
+
+function checkPubAlerts(pubs) {
+  const me = S.me;
+  if (!me) return;
+  const storeKey = `pubAlerts_${me.uid}`;
+  let seen = null;
+  try { seen = JSON.parse(localStorage.getItem(storeKey) || "null"); } catch { seen = null; }
+  const firstRun = !Array.isArray(seen);
+  const mine = pubs.filter((p) => (p.memberIds || []).includes(me.uid)).map((p) => {
+    const a = (p.assignments || {})[me.uid];
+    // The label names the lottery: "Hillcrest · Lotto Max".
+    return { id: p.id, groupName: `${p.groupName} · ${p.lottery.name}`, status: p.isOpen ? "open" : "final", adminUid: p.adminUid, myNumbers: a ? a.numbers : null, myLockedIn: !!(a && a.lockedIn) };
+  });
+  const { alerts, seen: next } = decideAlerts(me.uid, mine, new Set(seen || []), firstRun);
+  try { localStorage.setItem(storeKey, JSON.stringify([...next])); } catch { /* private mode */ }
+  alerts.forEach(showPubAlert);
+}
+
+async function showPubAlert(a) {
+  toast(`${a.title}: ${a.body.split("\n")[0]}`);
+  if (!notifySupported() || Notification.permission !== "granted") return;
+  const opts = { body: a.body, tag: `pub:${a.publicationId}`, data: { publicationId: a.publicationId } };
+  try {
+    const reg = swReg || (navigator.serviceWorker && await navigator.serviceWorker.getRegistration());
+    if (reg) { await reg.showNotification(a.title, opts); return; }
+    const n = new Notification(a.title, opts);
+    n.onclick = () => { window.focus(); go(`pub/${a.publicationId}`); n.close(); };
+  } catch (e) { console.warn("Notification:", e); }
+}
+
+function notifyCardHtml() {
+  if (!notifySupported() || Notification.permission === "granted") return "";
+  if (Notification.permission === "denied") {
+    return `<div class="card"><h3>Notifications are blocked</h3><p class="muted small">To see your numbers in a notification when they are sent, allow notifications for this site in your browser settings.</p></div>`;
+  }
+  return `<div class="card"><h3>Get your numbers in a notification</h3>
+    <p class="muted small">When the admin sends your numbers or publishes the final numbers, this browser shows them in a notification while the site is open (a tab in the background is enough). The Android app also notifies you when it's closed.</p>
+    <button class="btn secondary" id="notifyOn">Turn on notifications</button></div>`;
+}
+
+function stopRoleListeners() {
+  roleUnsubs.forEach((u) => u());
+  roleUnsubs = [];
+  splitBill.stop();
+  S.users = []; S.groups = []; S.pubs = []; S.winning = []; S.audit = [];
+}
+
+function startRoleListeners(me) {
+  stopRoleListeners();
+  splitBill.start(me);
+  const winQ = collection(db, "winningNumbers");
+  roleUnsubs.push(listen(winQ, fromWinning, "winning", (a, b) => (b.drawDate || "").localeCompare(a.drawDate || "")));
+  if (me.role === "admin") {
+    roleUnsubs.push(listen(collection(db, "users"), fromUser, "users", byName));
+    roleUnsubs.push(listen(collection(db, "groups"), fromDoc, "groups", byName));
+    roleUnsubs.push(listen(collection(db, "publications"), fromPub, "pubs", newestFirst));
+    roleUnsubs.push(listen(query(collection(db, "auditLog"), orderBy("at", "desc"), limit(300)), fromDoc, "audit"));
+  } else {
+    roleUnsubs.push(listen(query(collection(db, "groups"), where("memberIds", "array-contains", me.uid)), fromDoc, "groups", byName));
+    roleUnsubs.push(listen(query(collection(db, "publications"), where("memberIds", "array-contains", me.uid)), fromPub, "pubs", newestFirst));
+  }
+}
+
+// ---------------------------------------------------------------- one active session per user
+// Each sign-in stores a new session ID on the profile; this browser signs out when it no longer matches.
+const sessionKey = (uid) => `session_${uid}`;
+let claimPending = false;
+let sessionCheckOff = false; // set if the claim can't be saved, so nobody gets locked out
+let signedOutElsewhere = false;
+
+function clearLocalSessions() {
+  try { Object.keys(localStorage).filter((k) => k.startsWith("session_")).forEach((k) => localStorage.removeItem(k)); } catch { /* private mode */ }
+}
+
+function checkSession(uid, profile) {
+  if (sessionCheckOff) return true;
+  let local = null;
+  try { local = localStorage.getItem(sessionKey(uid)); } catch { /* private mode */ }
+  const action = sessionAction(local, profile.sessionId, claimPending);
+  if (action === "claim") {
+    const id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
+    try { localStorage.setItem(sessionKey(uid), id); } catch { sessionCheckOff = true; return true; }
+    claimPending = true;
+    updateDoc(doc(db, "users", uid), { sessionId: id, sessionAt: serverTimestamp(), sessionDevice: "Web" })
+      .catch((e) => { console.warn("Session:", e); sessionCheckOff = true; try { localStorage.removeItem(sessionKey(uid)); } catch { /* ignore */ } })
+      .finally(() => { claimPending = false; });
+    return true;
+  }
+  if (action === "signOut") {
+    try { localStorage.removeItem(sessionKey(uid)); } catch { /* ignore */ }
+    signedOutElsewhere = true;
+    signOut(auth);
+    return false;
+  }
+  return true;
+}
+
+function userSignOut() {
+  const uid = auth.currentUser && auth.currentUser.uid;
+  if (uid) { try { localStorage.removeItem(sessionKey(uid)); } catch { /* ignore */ } }
+  signOut(auth);
+}
+
+onAuthStateChanged(auth, (user) => {
+  if (meUnsub) { meUnsub(); meUnsub = null; }
+  if (!user) {
+    stopRoleListeners();
+    accessKey = null;
+    S.session = "signedOut"; S.me = null; S.draft = null;
+    rememberJoinLink();
+    if (location.hash && location.hash !== "#/") location.hash = "#/";
+    render();
+    return;
+  }
+  S.session = "loading";
+  render();
+  meUnsub = onSnapshot(doc(db, "users", user.uid), (snap) => {
+    if (!snap.exists()) {
+      S.me = null;
+      getDoc(doc(db, "removedUsers", user.uid))
+        .then((r) => { S.session = r.exists() ? "removed" : "missing"; render(); })
+        .catch(() => { S.session = "missing"; render(); });
+      return;
+    }
+    S.me = fromUser(snap);
+    if (!checkSession(user.uid, S.me)) return;
+    S.session = "ready";
+    const key = isApproved(S.me) ? `${S.me.uid}:${S.me.role}` : null;
+    if (key !== accessKey) {
+      accessKey = key;
+      if (key) { startRoleListeners(S.me); openRememberedJoin(); } else { rememberJoinLink(); stopRoleListeners(); }
+    }
+    scheduleRender();
+  }, (e) => { console.error(e); S.loadError = friendly(e); S.session = "error"; render(); });
+});
+
+const auditDoc = (action, details) => ({
+  action, byUid: S.me.uid, byName: S.me.name, at: serverTimestamp(), details,
+});
+
+// ---------------------------------------------------------------- actions
+/** A winning draw as stored in Firestore (MAXMILLIONS sets as keys: Firestore can't nest arrays). */
+function winningData(r) {
+  return {
+    lottery: r.lottery.id, drawDate: r.drawDate, numbers: sortNums(r.numbers), comboKey: comboKey(r.numbers),
+    bonus: r.bonus, goldenBall: r.goldenBall || "", encore: r.encore,
+    maxMillions: (r.maxMillions || []).map(comboKey), updatedAt: serverTimestamp(),
+  };
+}
+
+const A = {
+  async register(name, email, phone, password) {
+    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const boot = email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
+    try {
+      await setDoc(doc(db, "users", cred.user.uid), {
+        name: name.trim(), email: email.trim().toLowerCase(), phone: phone.trim(),
+        role: boot ? "admin" : "guest", status: boot ? "approved" : "pending",
+        permissions: {}, fcmTokens: [], createdAt: serverTimestamp(),
+      });
+    } catch (e) {
+      try { await deleteUser(cred.user); } catch { /* ignore */ }
+      await signOut(auth);
+      throw e;
+    }
+  },
+
+  async setStatus(u, status) {
+    const b = writeBatch(db);
+    b.update(doc(db, "users", u.uid), { status });
+    if (status !== "approved") {
+      S.groups.filter((g) => (g.memberIds || []).includes(u.uid)).forEach((g) => {
+        b.update(doc(db, "groups", g.id), { memberIds: arrayRemove(u.uid), [`memberNames.${u.uid}`]: deleteField() });
+      });
+    }
+    b.set(doc(collection(db, "auditLog")), auditDoc(status === "approved" ? "USER_APPROVED" : "USER_REJECTED", `${u.name} <${u.email}>`));
+    await b.commit();
+  },
+
+  /** Removes a revoked user for good; past publications keep their numbers. */
+  async deleteUser(u) {
+    const b = writeBatch(db);
+    b.set(doc(db, "removedUsers", u.uid), {
+      name: u.name, email: u.email, removedAt: serverTimestamp(), removedByUid: S.me.uid, removedByName: S.me.name,
+    });
+    S.groups.filter((g) => (g.memberIds || []).includes(u.uid)).forEach((g) => {
+      b.update(doc(db, "groups", g.id), { memberIds: arrayRemove(u.uid), [`memberNames.${u.uid}`]: deleteField() });
+    });
+    b.delete(doc(db, "users", u.uid));
+    b.set(doc(collection(db, "auditLog")), auditDoc("USER_DELETED", `${u.name} <${u.email}> removed permanently`));
+    await b.commit();
+  },
+
+  async setRole(u, role) {
+    const b = writeBatch(db);
+    b.update(doc(db, "users", u.uid), { role });
+    b.set(doc(collection(db, "auditLog")), auditDoc("ROLE_CHANGED", `${u.name}: ${ROLES[u.role]} → ${ROLES[role]}`));
+    await b.commit();
+  },
+
+  async setPermission(u, perm, on) {
+    await setDoc(doc(db, "users", u.uid), { permissions: { [perm]: on } }, { merge: true });
+  },
+
+  async saveGroup(id, name, memberIds) {
+    const members = S.users.filter((u) => memberIds.has(u.uid) && isApproved(u));
+    const data = {
+      name: name.trim(),
+      memberIds: members.map((u) => u.uid),
+      memberNames: Object.fromEntries(members.map((u) => [u.uid, u.name])),
+    };
+    const b = writeBatch(db);
+    if (!id) {
+      b.set(doc(collection(db, "groups")), { ...data, createdAt: serverTimestamp(), createdBy: S.me.uid });
+      b.set(doc(collection(db, "auditLog")), auditDoc("GROUP_CREATED", `${data.name} (${members.length} members)`));
+    } else {
+      b.update(doc(db, "groups", id), data);
+      b.set(doc(collection(db, "auditLog")), auditDoc("GROUP_UPDATED", `${data.name} (${members.length} members)`));
+    }
+    await b.commit();
+  },
+
+  async deleteGroup(g) {
+    const b = writeBatch(db);
+    b.delete(doc(db, "groups", g.id));
+    b.set(doc(collection(db, "auditLog")), auditDoc("GROUP_DELETED", g.name));
+    await b.commit();
+  },
+
+  // Adds many past draws at once (Import CSV). Firestore batches hold up to 500 writes.
+  async importWinning(draws, lottery) {
+    for (let i = 0; i < draws.length; i += 400) {
+      const b = writeBatch(db);
+      for (const r of draws.slice(i, i + 400)) b.set(doc(collection(db, "winningNumbers")), winningData({ ...r, lottery }));
+      if (i + 400 >= draws.length) {
+        const dates = draws.map((d) => d.drawDate).sort();
+        b.set(doc(collection(db, "auditLog")), auditDoc("WINNING_IMPORTED", `${lottery.name}: ${draws.length} draws from CSV, ${dates[0]} to ${dates[dates.length - 1]}`));
+      }
+      await b.commit();
+    }
+  },
+
+  async saveWinning(id, r) {
+    const data = winningData(r);
+    const b = writeBatch(db);
+    const mm = r.maxMillions?.length ? `, ${r.maxMillions.length} MAXMILLIONS` : "";
+    const details = `${r.lottery.name} ${r.drawDate}: ${comboKey(r.numbers)} bonus ${r.bonus}${mm}`;
+    b.set(id ? doc(db, "winningNumbers", id) : doc(collection(db, "winningNumbers")), data);
+    b.set(doc(collection(db, "auditLog")), auditDoc(id ? "WINNING_UPDATED" : "WINNING_ADDED", details));
+    await b.commit();
+  },
+
+  async loadExcluded() {
+    const [used, won] = await Promise.all([getDocs(collection(db, "usedCombos")), getDocs(collection(db, "winningNumbers"))]);
+    const set = new Set(used.docs.map((d) => d.id));
+    // Main numbers and MAXMILLIONS sets of every lottery: a key's length tells the lotteries apart.
+    won.docs.forEach((d) => fromWinning(d).comboKeys.forEach((k) => set.add(k)));
+    return set;
+  },
+
+  /** Sends generated numbers to the group for review (status "open"). Nothing is reserved yet. */
+  async sendForReview(group, draft, lottery) {
+    const pubRef = doc(collection(db, "publications"));
+    const assignments = {};
+    draft.forEach(({ user, nums }) => {
+      assignments[user.uid] = {
+        name: user.name, numbers: nums, originalNumbers: nums, modified: false, modifiedAt: null,
+        modCount: 0, lockedIn: false, lockedAt: null, comboKey: comboKey(nums),
+      };
+    });
+    const b = writeBatch(db);
+    b.set(pubRef, {
+      groupId: group.id, groupName: group.name, createdAt: serverTimestamp(),
+      adminUid: S.me.uid, adminName: S.me.name,
+      memberIds: draft.map((d) => d.user.uid), assignments, status: "open", lottery: lottery.id,
+    });
+    b.set(doc(collection(db, "auditLog")), auditDoc("NUMBERS_SENT_FOR_REVIEW", `${group.name} (${lottery.name}): ${draft.length} members, publication ${pubRef.id}`));
+    await b.commit();
+    return pubRef.id;
+  },
+
+  async isComboUsed(key) {
+    return (await getDoc(doc(db, "usedCombos", key))).exists();
+  },
+
+  async changeMine(pub, nums, reused = false) {
+    const cur = pub.assignmentList.find((a) => a.uid === S.me.uid);
+    const sorted = sortNums(nums);
+    const key = comboKey(sorted);
+    const b = writeBatch(db);
+    b.update(doc(db, "publications", pub.id), {
+      [`assignments.${S.me.uid}`]: {
+        name: cur.name, numbers: sorted, originalNumbers: cur.originalNumbers,
+        modified: key !== comboKey(cur.originalNumbers), modifiedAt: Timestamp.now(),
+        modCount: (cur.modCount || 0) + 1, lockedIn: false, lockedAt: null, comboKey: key,
+      },
+    });
+    b.set(doc(collection(db, "auditLog")), auditDoc("NUMBERS_MODIFIED", `${pub.groupName}: ${comboKey(cur.numbers)} → ${key}${reused ? " (member confirmed reusing a past combination)" : ""} (publication ${pub.id})`));
+    await b.commit();
+  },
+
+  async lockIn(pub, member) {
+    const b = writeBatch(db);
+    b.update(doc(db, "publications", pub.id), {
+      [`assignments.${member.uid}.lockedIn`]: true,
+      [`assignments.${member.uid}.lockedAt`]: Timestamp.now(),
+    });
+    const who = member.uid === S.me.uid ? "" : ` for ${member.name}`;
+    b.set(doc(collection(db, "auditLog")), auditDoc("NUMBERS_LOCKED_IN", `${pub.groupName}${who}: ${comboKey(member.numbers)}`));
+    await b.commit();
+  },
+
+  async releaseLock(pub, member) {
+    const b = writeBatch(db);
+    b.update(doc(db, "publications", pub.id), {
+      [`assignments.${member.uid}.lockedIn`]: false,
+      [`assignments.${member.uid}.lockedAt`]: null,
+    });
+    b.set(doc(collection(db, "auditLog")), auditDoc("LOCK_RELEASED", `${pub.groupName}: ${member.name} may change their numbers again`));
+    await b.commit();
+  },
+
+  /** Locks the round and publishes the final numbers; reserves every combination for good. */
+  async finalize(pub, alreadyUsed) {
+    const b = writeBatch(db);
+    b.update(doc(db, "publications", pub.id), {
+      status: "final", finalizedAt: serverTimestamp(), finalizedByUid: S.me.uid, finalizedByName: S.me.name,
+    });
+    // Combinations a member knowingly reused are already reserved; only reserve new ones.
+    pub.assignmentList.filter((a) => !alreadyUsed.has(comboKey(a.numbers))).forEach((a) => {
+      b.set(doc(db, "usedCombos", comboKey(a.numbers)), { pubId: pub.id, uid: a.uid, groupId: pub.groupId, lottery: pub.lottery.id, type: "final", at: serverTimestamp() });
+    });
+    b.set(doc(collection(db, "auditLog")), auditDoc("NUMBERS_FINALIZED", `${pub.groupName} (${pub.lottery.name}): ${pub.assignmentList.length} members, publication ${pub.id}`));
+    await b.commit();
+  },
+};
+
+// ---------------------------------------------------------------- routing & rendering
+const route = () => (location.hash.replace(/^#\/?/, "").split("/").filter(Boolean));
+const go = (path) => { location.hash = "#/" + path; };
+
+// ---------------------------------------------------------------- SplitBill
+const splitBill = initSplit({
+  db, toast, go,
+  replace: (path) => location.replace("#/" + path),
+  onChange: () => scheduleRender(),
+});
+// Someone who scans a split's QR code may have to sign in (or register) first: keep the code until then.
+function rememberJoinLink() {
+  const [a, b, code] = route();
+  if (a === "split" && b === "join" && code) { try { sessionStorage.setItem("joinSplit", code); } catch { /* private mode */ } }
+}
+function openRememberedJoin() {
+  let code = null;
+  try { code = sessionStorage.getItem("joinSplit"); sessionStorage.removeItem("joinSplit"); } catch { /* private mode */ }
+  if (code) go(`split/join/${encodeURIComponent(code)}`);
+}
+
+let renderPending = false;
+/** Data updates re-render, but never while the user is typing in a field (it would lose focus). */
+function scheduleRender() {
+  const a = document.activeElement;
+  if (a && $("#main").contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) {
+    if (!renderPending) {
+      renderPending = true;
+      a.addEventListener("blur", () => { renderPending = false; setTimeout(render, 0); }, { once: true });
+    }
+    return;
+  }
+  render();
+}
+
+window.addEventListener("hashchange", () => { window.scrollTo(0, 0); render(); });
+$("#backBtn").onclick = () => history.length > 1 ? history.back() : go("");
+$("#signOutBtn").onclick = () => userSignOut();
+
+function render() {
+  const main = $("#main");
+  const r = route();
+  const ready = S.session === "ready";
+  $("#signOutBtn").hidden = S.session === "signedOut" || S.session === "loading";
+  $("#who").textContent = ready && S.me ? `${S.me.name} · ${ROLES[S.me.role] || ""}` : "";
+  $("#backBtn").hidden = !(ready && isApproved(S.me) && r.length > 0);
+  // Court banner only on the sign-in page and Home, so other pages keep their space.
+  $("#courtBanner").hidden = !(S.session === "signedOut" || (ready && r.length === 0));
+  const inSplit = ready && isApproved(S.me) && r[0] === "split";
+  const brand = $("#brandName"); // missing in an index.html cached from before SplitBill
+  if (brand) brand.textContent = inSplit ? "SplitBill" : "Lotto Group 6/49";
+  if (!inSplit) splitBill.leave();
+
+  if (S.session === "loading") { main.innerHTML = `<p class="muted center">Loading…</p>`; return; }
+  if (S.session === "error") return message(main, "Couldn't load your account", `${S.loadError} Reload the page to try again.`);
+  if (S.session === "signedOut") return viewAuth(main);
+  if (S.session === "removed") {
+    return message(main, "Account removed", "An administrator removed this account from Lotto Group 6/49. Contact your group administrator if you think this is a mistake.");
+  }
+  if (S.session === "missing") {
+    return message(main, "Finishing your profile…", "If this stays, your registration did not complete. Sign out and register again.");
+  }
+  const me = S.me;
+  if (me.status === "rejected") return message(main, "Registration not approved", "An administrator rejected this registration. Contact your group administrator if this is a mistake.");
+  if (me.status !== "approved") return message(main, "Waiting for approval", `Thanks for registering, ${me.name}. An administrator must approve your account before you can join lottery groups. This page updates automatically.`);
+
+  const [page, id] = r;
+  const adminOnly = (fn) => (isAdmin(me) ? fn() : notAllowed(main));
+  switch (page) {
+    case undefined: return viewHome(main);
+    case "lottery": return viewLottery(main);
+    case "split": return splitBill.render(main, r.slice(1));
+    case "pubs": return viewPubs(main);
+    case "pub": return viewPub(main, id);
+    case "group": return viewGroup(main, id);
+    case "winning": return viewWinning(main);
+    case "users": return adminOnly(() => viewUsers(main, id));
+    case "user": return adminOnly(() => viewUser(main, id));
+    case "groups": return adminOnly(() => viewGroups(main));
+    case "group-edit": return adminOnly(() => viewGroupEdit(main, id));
+    case "winning-edit": return adminOnly(() => viewWinningEdit(main, id));
+    case "generate": return adminOnly(() => viewGenerate(main));
+    case "audit": return adminOnly(() => viewAudit(main));
+    default: return notAllowed(main);
+  }
+}
+
+function message(main, title, body) {
+  main.innerHTML = `<div class="message"><h1>${esc(title)}</h1><p>${esc(body)}</p></div>`;
+}
+function notAllowed(main) {
+  main.innerHTML = `<h1>Not available</h1><p class="muted">You don't have permission to open this page.</p>`;
+}
+
+// ---------------------------------------------------------------- auth view
+const authForm = { mode: "signin", name: "", email: "", phone: "", password: "", confirm: "", error: "" };
+
+function viewAuth(main) {
+  const f = authForm;
+  const reg = f.mode === "register";
+  main.innerHTML = `<div class="auth">
+    <h1>Lotto Group 6/49</h1>
+    <p class="muted">${reg ? "Create an account. An administrator will approve it." : "Sign in to see your group's numbers."}</p>
+    ${signedOutElsewhere ? `<div class="card notice"><b>You were signed out</b><br><span class="small">Your account signed in on another device. Only one device can be signed in at a time. Sign in again to use this one.</span></div>` : ""}
+    <form id="authForm" novalidate>
+      ${reg ? `<label class="field"><span>Full name</span><input type="text" name="name" autocomplete="name" value="${esc(f.name)}"></label>
+      <label class="field"><span>Phone (optional)</span><input type="tel" name="phone" autocomplete="tel" value="${esc(f.phone)}"></label>` : ""}
+      <label class="field"><span>E-mail</span><input type="email" name="email" autocomplete="email" value="${esc(f.email)}"></label>
+      <label class="field"><span>Password</span><span class="pw"><input type="password" name="password" autocomplete="${reg ? "new-password" : "current-password"}"><button type="button" class="pw-toggle" aria-label="Show password">Show</button></span></label>
+      ${reg ? `<label class="field"><span>Confirm password</span><span class="pw"><input type="password" name="confirm" autocomplete="new-password"><button type="button" class="pw-toggle" aria-label="Show password">Show</button></span></label>` : ""}
+      <p class="error">${esc(f.error)}</p>
+      <button class="btn block" type="submit" data-busy-disable>${reg ? "Register" : "Sign in"}</button>
+    </form>
+    <p><button class="btn link" id="toggleMode">${reg ? "Already registered? Sign in" : "New here? Register"}</button></p>
+    ${reg ? "" : `<p><button class="btn link" id="forgot">Forgot password?</button></p>`}
+    <p class="small muted">For group organisation and entertainment only. Avoiding past winning combinations does not change the odds of any future draw.</p>
+  </div>`;
+  const form = $("#authForm");
+  // Show / hide password text without re-rendering, so what's typed stays in the field.
+  form.querySelectorAll(".pw-toggle").forEach((btn) => {
+    btn.onclick = (ev) => {
+      ev.preventDefault();
+      const input = btn.previousElementSibling;
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      btn.textContent = show ? "Hide" : "Show";
+      btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      input.focus();
+    };
+  });
+  const read = () => { const d = new FormData(form); ["name", "email", "phone", "password", "confirm"].forEach((k) => { if (d.has(k)) f[k] = d.get(k); }); };
+  $("#toggleMode").onclick = () => { read(); f.mode = reg ? "signin" : "register"; f.error = ""; render(); };
+  const forgot = $("#forgot");
+  if (forgot) forgot.onclick = () => {
+    read();
+    if (!f.email.includes("@")) { f.error = "Enter your e-mail first."; render(); return; }
+    run(() => sendPasswordResetEmail(auth, f.email.trim()), "Password reset e-mail sent.");
+  };
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    read();
+    f.error =
+      !f.email.includes("@") ? "Enter a valid e-mail." :
+      f.password.length < 6 ? "Password must be at least 6 characters." :
+      reg && !f.name.trim() ? "Enter your name." :
+      reg && f.password !== f.confirm ? "Passwords don't match." : "";
+    if (f.error) { render(); return; }
+    const pw = f.password;
+    f.password = ""; f.confirm = "";
+    // A fresh sign-in becomes the account's active session; other devices sign out.
+    clearLocalSessions();
+    signedOutElsewhere = false;
+    if (reg) await run(() => A.register(f.name, f.email, f.phone, pw), "Registered. An administrator must approve your account.");
+    else await run(() => signInWithEmailAndPassword(auth, f.email.trim(), pw));
+  };
+}
+
+// ---------------------------------------------------------------- member views
+function pubCard(p) {
+  const mine = p.assignmentList.find((a) => a.uid === S.me.uid);
+  return `<div class="card link" data-go="pub/${esc(p.id)}">
+    <div class="row"><h3 class="grow">${esc(p.groupName)}</h3><span class="muted small">${fmt(p.createdAt)}</span></div>
+    <div class="chips"><span class="chip lot">${esc(p.lottery.name)}</span><span class="chip ${p.isOpen ? "gold" : ""}">${esc(p.statusLabel)}</span></div>
+    ${mine ? balls(mine.numbers, "hi") + (p.isOpen ? `<div class="small muted">${mine.lockedIn ? "You locked in these numbers" : "Review your numbers and lock them in"}</div>` : "")
+      : `<div class="muted small">${p.assignmentList.length} members · by ${esc(p.adminName)}</div>`}
+  </div>`;
+}
+
+function tile(title, sub, path, extra = "") {
+  return `<div class="card link" data-go="${path}"><div class="row"><h3 class="grow">${esc(title)}</h3>${extra}</div><div class="muted small">${esc(sub)}</div></div>`;
+}
+
+function bindGo(main) {
+  main.querySelectorAll("[data-go]").forEach((el) => (el.onclick = () => go(el.dataset.go)));
+}
+
+const LOTTERY_ICON = `<svg viewBox="0 0 72 72" aria-hidden="true"><circle cx="26" cy="27" r="17" fill="#FFC83D"/><circle cx="26" cy="27" r="10" fill="#fff"/><text x="26" y="31.5" text-anchor="middle" font-size="12" font-weight="800" fill="#1E3A8A" font-family="system-ui,sans-serif">49</text><circle cx="49" cy="44" r="16" fill="#D7F205"/><circle cx="49" cy="44" r="9.5" fill="#fff"/><text x="49" y="48.2" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1E3A8A" font-family="system-ui,sans-serif">07</text></svg>`;
+const SPLIT_ICON = `<svg viewBox="0 0 72 72" aria-hidden="true"><path d="M18 8h36v54l-6-4-6 4-6-4-6 4-6-4-6 4z" fill="#fff"/><path d="M25 20h22M25 28h14" stroke="#0B6E4F" stroke-width="3.5" stroke-linecap="round"/><path d="M36 36v16" stroke="#0B6E4F" stroke-width="2.5" stroke-dasharray="3 3"/><circle cx="28" cy="44" r="5.5" fill="#FFC83D"/><circle cx="44" cy="44" r="5.5" fill="#FFC83D"/></svg>`;
+
+/** Home: one button per app. Users and approvals are shared by both. */
+function viewHome(main) {
+  const me = S.me;
+  const toLock = S.pubs.filter((p) => p.isOpen && p.assignmentList.some((a) => a.uid === me.uid && !a.lockedIn)).length;
+  const toConfirm = splitBill.pendingCount();
+  const pending = S.users.filter((u) => u.status === "pending").length;
+  main.innerHTML = `<div class="card hero"><h1 style="margin:0">Hi, ${esc(me.name)}</h1><span class="chip gold">${esc(ROLES[me.role])}</span></div>
+    <div class="home-apps">
+      <button class="app-btn lottery" data-go="lottery">${toLock ? `<span class="badge">${toLock} to lock in</span>` : ""}${LOTTERY_ICON}<b>Lottery</b><small>Lotto 6/49 and Lotto Max numbers</small></button>
+      <button class="app-btn split" data-go="split">${toConfirm ? `<span class="badge">${toConfirm} to confirm</span>` : ""}${SPLIT_ICON}<b>SplitBill</b><small>Split a coffee bill with friends</small></button>
+    </div>
+    ${isAdmin(me) && pending ? tile("Users & approvals", "New people are waiting for your approval", "users", `<span class="badge">${pending} pending</span>`) : ""}`;
+  bindGo(main);
+}
+
+function viewLottery(main) {
+  const me = S.me;
+  const myGroups = S.groups.filter((g) => (g.memberIds || []).includes(me.uid));
+  const myPubs = S.pubs.filter((p) => (p.memberIds || []).includes(me.uid));
+  const pending = S.users.filter((u) => u.status === "pending").length;
+  let h = `<h1>Lottery</h1>`;
+  if (isAdmin(me)) {
+    h += `<h2>Administration</h2><div class="grid-tiles">
+      ${tile("Users & approvals", "Approve registrations, set roles and permissions", "users", pending ? `<span class="badge">${pending} pending</span>` : "")}
+      ${tile("Lottery groups", "Create groups and manage members", "groups")}
+      ${tile("Winning numbers history", "Add and edit past draw results", "winning")}
+      ${tile("Generate & publish numbers", "Create unique combinations for a group", "generate")}
+      ${tile("All publications", `${S.pubs.length} published so far`, "pubs")}
+      ${tile("Audit trail", "Every generation, publication and change", "audit")}
+    </div>`;
+  } else {
+    h += tile("Winning numbers history", "Past draw results", "winning");
+  }
+  h += notifyCardHtml();
+  h += `<h2>My groups</h2>`;
+  h += myGroups.length ? myGroups.map((g) => `<div class="card link" data-go="group/${esc(g.id)}"><h3>${esc(g.name)}</h3><div class="muted small">${(g.memberIds || []).length} members</div></div>`).join("")
+    : `<p class="muted">You are not in any group yet.</p>`;
+  h += `<div class="row"><h2 class="grow">My latest numbers</h2>${myPubs.length > 3 ? `<button class="btn link" data-go="pubs">See all</button>` : ""}</div>`;
+  h += myPubs.length ? myPubs.slice(0, 3).map(pubCard).join("") : `<p class="muted">No numbers have been published for you yet.</p>`;
+  main.innerHTML = h;
+  bindGo(main);
+  const on = main.querySelector("#notifyOn");
+  if (on) on.onclick = async () => {
+    const r = await Notification.requestPermission();
+    if (r === "granted") toast("Notifications are on. You'll see your numbers as soon as they are sent.");
+    render();
+  };
+}
+
+function viewPubs(main) {
+  main.innerHTML = `<h1>${isAdmin(S.me) ? "All publications" : "My publications"}</h1>` +
+    (S.pubs.length ? S.pubs.map(pubCard).join("") : `<p class="muted">Nothing published yet.</p>`);
+  bindGo(main);
+}
+
+function viewGroup(main, id) {
+  const g = S.groups.find((x) => x.id === id);
+  if (!g) { main.innerHTML = `<h1>Group</h1><p class="muted">This group is not available.</p>`; return; }
+  const names = (g.memberIds || []).map((u) => g.memberNames?.[u] || "Unknown").sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  const list = S.pubs.filter((p) => p.groupId === g.id);
+  main.innerHTML = `<div class="row"><h1 class="grow">${esc(g.name)}</h1>${isAdmin(S.me) ? `<button class="btn outline" data-go="group-edit/${esc(g.id)}">Edit</button>` : ""}</div>
+    <div class="card"><h3>${names.length} members</h3>
+      ${can(S.me, "viewGroupMembers") ? names.map((n) => `<div>• ${esc(n)}</div>`).join("") : `<div class="muted">Your administrator has not enabled viewing the member list.</div>`}
+    </div>
+    ${isAdmin(S.me) ? `<button class="btn block" id="genHere">Generate numbers for this group</button>` : ""}
+    <h2>Publications</h2>
+    ${list.length ? list.map(pubCard).join("") : `<p class="muted">No publications for this group yet.</p>`}`;
+  bindGo(main);
+  const gh = $("#genHere");
+  if (gh) gh.onclick = () => { S.draftGroupId = g.id; S.draft = null; go("generate"); };
+}
+
+function viewPub(main, id) {
+  const p = S.pubs.find((x) => x.id === id);
+  if (!p) { main.innerHTML = `<h1>Publication</h1><p class="muted">Loading… If this stays empty, the publication isn't available to you.</p>`; return; }
+  const me = S.me;
+  const admin = isAdmin(me);
+  const mine = p.assignmentList.find((a) => a.uid === me.uid);
+  let mineHtml = "";
+  if (mine) {
+    let state;
+    if (!p.isOpen) state = `<div class="muted small">These are your final numbers.</div>`;
+    else if (mine.lockedIn) state = `<div class="muted small">You locked in these numbers on ${fmt(mine.lockedAt)}. To change them, ask an administrator to release your lock.</div>`;
+    else state = `<div class="muted small">Change your numbers as often as you like. When you're happy, lock them in, with or without changes.</div>
+      <div class="row" style="margin-top:8px"><button class="btn outline" id="changeBtn" data-busy-disable>Change numbers</button>
+      <button class="btn" data-lock="${esc(mine.uid)}" data-busy-disable>Lock in</button></div>`;
+    mineHtml = `<div class="card mine"><h3>Your numbers</h3>${balls(mine.numbers, "hi lg")}
+      ${mine.modified ? `<div class="muted small">Changed ${mine.modCount || 1} time(s). Originally generated:</div>${balls(mine.originalNumbers, "sm muted")}` : ""}
+      ${state}</div>`;
+  }
+  main.innerHTML = `
+    <div class="card"><div class="small muted">Publication ${esc(p.id)}</div>
+      <h1 style="margin:4px 0">${esc(p.groupName)}</h1>
+      <div class="muted">Sent ${fmt(p.createdAt)} by ${esc(p.adminName)}</div>
+      ${!p.isOpen && p.finalizedAt ? `<div class="muted">Final numbers published ${fmt(p.finalizedAt)} by ${esc(p.finalizedByName)}</div>` : ""}
+      <div class="chips"><span class="chip lot">${esc(p.lottery.name)}</span><span class="chip ${p.isOpen ? "gold" : ""}">${esc(p.statusLabel)}</span></div>
+    </div>
+    ${admin && p.isOpen ? `<div class="card hero"><h3>Final publication</h3>
+      <div class="muted small">${p.allLockedIn ? "Every member has locked in. Lock the round to publish the final numbers. After that nobody can change them."
+        : `${p.lockedCount} of ${p.assignmentList.length} members have locked in. You can lock in for a member yourself, or release a lock so they can change again.`}</div>
+      <button class="btn" id="finalBtn" style="margin-top:8px" ${p.allLockedIn ? "" : "disabled"}>Lock &amp; publish final numbers</button></div>` : ""}
+    ${mineHtml}
+    <h2>All members</h2>
+    ${p.assignmentList.map((a) => `<div class="card">
+      <div class="row"><h3 class="grow">${esc(a.name)}${a.uid === me.uid ? " (you)" : ""}</h3>
+        ${a.modified ? `<span class="chip gold">Changed</span>` : ""}
+        ${p.isOpen ? `<span class="chip ${a.lockedIn ? "" : "rejected"}">${a.lockedIn ? "Locked in" : "Not confirmed"}</span>` : ""}</div>
+      ${balls(a.numbers, a.uid === me.uid ? "hi" : "")}
+      ${a.modified ? `<div class="row small muted">was ${balls(a.originalNumbers, "sm muted")}</div>` : ""}
+      ${admin && p.isOpen ? (a.lockedIn
+        ? `<button class="btn outline" data-release="${esc(a.uid)}" data-busy-disable>Release lock</button>`
+        : `<button class="btn outline" data-lock="${esc(a.uid)}" data-busy-disable>${a.uid === me.uid ? "Lock in" : "Lock in for member"}</button>`) : ""}
+    </div>`).join("")}`;
+
+  const member = (uid) => p.assignmentList.find((a) => a.uid === uid);
+  const cb = $("#changeBtn");
+  if (cb) cb.onclick = () => openChange(p, mine);
+  main.querySelectorAll("[data-lock]").forEach((b) => (b.onclick = () => {
+    const a = member(b.dataset.lock);
+    const self = a.uid === me.uid;
+    modal({
+      title: self ? "Lock in your numbers?" : `Lock in for ${a.name}?`,
+      body: `${balls(a.numbers, "hi")}<p>${self ? "After this you can't change them unless an administrator releases your lock." : `${esc(a.name)} won't be able to change these unless you release the lock.`}</p>`,
+      ok: "Lock in",
+      onOk: () => { run(() => A.lockIn(p, a), self ? "Your numbers are locked in." : `${a.name}'s numbers are locked in.`); },
+    });
+  }));
+  main.querySelectorAll("[data-release]").forEach((b) => (b.onclick = () => {
+    const a = member(b.dataset.release);
+    modal({
+      title: `Release ${a.name}'s lock?`,
+      body: `<p>${esc(a.name)} will be able to change their numbers again and must lock in again before you can publish the final numbers.</p>`,
+      ok: "Release",
+      onOk: () => { run(() => A.releaseLock(p, a), `${a.name} can change their numbers again.`); },
+    });
+  }));
+  const fb = $("#finalBtn");
+  if (fb) fb.onclick = () => modal({
+    title: "Lock & publish final numbers?",
+    body: "<p>Nobody will be able to change these numbers again, and they are saved permanently.</p>",
+    ok: "Lock & publish",
+    onOk: () => { finalizePub(p); },
+  });
+}
+
+async function finalizePub(p) {
+  if (!p.allLockedIn) { alertBox(`Every member has to lock in first (${p.lockedCount} of ${p.assignmentList.length} so far).`); return; }
+  setBusy(1);
+  try {
+    const keys = p.assignmentList.map((a) => comboKey(a.numbers));
+    const problems = p.assignmentList.filter((a, i) => keys.filter((k) => k === keys[i]).length > 1 || validate(a.numbers, p.lottery));
+    if (problems.length) {
+      alertBox(`These members have the same combination as another member: ${problems.map((a) => a.name).join(", ")}. Release their lock so they can choose different numbers.`);
+      return;
+    }
+    const alreadyUsed = await A.loadExcluded();
+    await A.finalize(p, alreadyUsed);
+    toast("Locked. The final numbers are published.");
+  } catch (e) {
+    console.error(e);
+    if (e?.code === "permission-denied") alertBox("Another round using one of these combinations was finalized at the same moment. Nothing was saved. Please try again.");
+    else toast(friendly(e));
+  } finally { setBusy(-1); }
+}
+
+const REUSE_WARNING = "That combination was already published before or appeared in a previous draw. Please choose different numbers.";
+
+function openChange(pub, mine) {
+  const picked = new Set(mine.numbers);
+  const currentKey = comboKey(mine.numbers);
+  let confirmReuse = false; // set after the member saw the warning and chose "Use anyway"
+  const root = modal({
+    title: `Choose your ${pub.lottery.pick} ${pub.lottery.name} numbers`,
+    wide: true,
+    ok: "Save numbers",
+    body: `<p class="small muted">Pick any ${pub.lottery.pick} numbers from 1 to ${pub.lottery.max}. You can change them again until you lock in.</p>${pickerHtml("mod", picked, pub.lottery)}
+      <div class="card mine" id="modWarn" hidden><strong>${esc(REUSE_WARNING)}</strong><div>Do you still want to use these numbers?</div></div>
+      <p class="error" id="modErr"></p>`,
+    onOk: async (r) => {
+      const err = r.querySelector("#modErr");
+      const warn = r.querySelector("#modWarn");
+      const okBtn = r.querySelector('[data-m="ok"]');
+      const nums = sortNums([...picked]);
+      const key = comboKey(nums);
+      const problem =
+        validate(nums, pub.lottery) ||
+        (key === currentKey ? "Pick a different combination." : null) ||
+        (pub.assignmentList.some((a) => a.uid !== S.me.uid && comboKey(a.numbers) === key) ? "Another member already has that combination." : null);
+      if (problem) { err.textContent = problem; return true; }
+      setBusy(1);
+      try {
+        if (!confirmReuse) {
+          const wonBefore = S.winning.some((w) => w.lottery.id === pub.lottery.id && w.comboKeys.includes(key));
+          if (wonBefore || await A.isComboUsed(key)) {
+            confirmReuse = true;
+            warn.hidden = false;
+            okBtn.textContent = "Use anyway";
+            return true;
+          }
+        }
+        await A.changeMine(pub, nums, confirmReuse);
+        toast("Your numbers were updated and shared with the group. Lock them in when you're happy.");
+        return false;
+      } catch (e) {
+        console.error(e);
+        err.textContent = e?.code === "permission-denied" ? "Your numbers couldn't be changed. They may be locked in, or the round may be final." : friendly(e);
+        return true;
+      } finally { setBusy(-1); }
+    },
+  });
+  bindPicker(root, "mod", picked, () => {
+    // Picking different numbers cancels a pending "use anyway".
+    confirmReuse = false;
+    root.querySelector("#modWarn").hidden = true;
+    root.querySelector('[data-m="ok"]').textContent = "Save numbers";
+    root.querySelector("#modErr").textContent = "";
+  }, pub.lottery.pick);
+}
+
+// ---------------------------------------------------------------- admin: users
+let userFilter = "pending";
+function statusChip(s) { return `<span class="chip ${s === "approved" ? "" : s}">${esc(cap(s))}</span>`; }
+
+function viewUsers(main) {
+  const filters = [["pending", "Pending"], ["approved", "Approved"], ["rejected", "Rejected"], ["all", "All"]];
+  const shown = userFilter === "all" ? S.users : S.users.filter((u) => u.status === userFilter);
+  main.innerHTML = `<h1>Users & approvals</h1>
+    <div class="chips">${filters.map(([k, l]) => `<button data-filter="${k}" class="${userFilter === k ? "on" : ""}">${l} (${k === "all" ? S.users.length : S.users.filter((u) => u.status === k).length})</button>`).join("")}</div>
+    ${shown.length ? shown.map((u) => `<div class="card link" data-go="user/${esc(u.uid)}">
+      <h3>${esc(u.name)}</h3><div class="muted small">${esc(u.email)}</div>
+      <div class="chips">${statusChip(u.status)}<span class="chip">${esc(ROLES[u.role] || u.role)}</span></div>
+      ${u.status === "pending" ? `<div class="row"><button class="btn" data-approve="${esc(u.uid)}">Approve</button><button class="btn outline" data-reject="${esc(u.uid)}">Reject</button></div>` : ""}
+    </div>`).join("") : `<p class="muted">No users here.</p>`}`;
+  main.querySelectorAll("[data-filter]").forEach((b) => (b.onclick = () => { userFilter = b.dataset.filter; render(); }));
+  main.querySelectorAll("[data-approve]").forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); const u = S.users.find((x) => x.uid === b.dataset.approve); run(() => A.setStatus(u, "approved"), `${u.name} approved`); }));
+  main.querySelectorAll("[data-reject]").forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); const u = S.users.find((x) => x.uid === b.dataset.reject); run(() => A.setStatus(u, "rejected"), `${u.name} rejected`); }));
+  bindGo(main);
+}
+
+function viewUser(main, uid) {
+  const u = S.users.find((x) => x.uid === uid);
+  if (!u) { main.innerHTML = `<h1>User</h1><p class="muted">User not found.</p>`; return; }
+  const self = u.uid === S.me.uid;
+  const theirs = S.groups.filter((g) => (g.memberIds || []).includes(u.uid));
+  main.innerHTML = `<div class="card"><h1 style="margin:0">${esc(u.name)}</h1><div>${esc(u.email)}</div>
+      ${u.phone ? `<div>${esc(u.phone)}</div>` : ""}<div class="muted small">Registered ${fmt(u.createdAt)}</div>${statusChip(u.status)}</div>
+    <h2>Registration</h2>
+    <div class="row">
+      ${u.status !== "approved" ? `<button class="btn" id="approve">Approve</button>` : ""}
+      ${u.status !== "rejected" && !self ? `<button class="btn danger" id="reject">${u.status === "approved" ? "Revoke access" : "Reject"}</button>` : ""}
+    </div>
+    ${u.status === "approved" && !self ? `<p class="small muted">Revoking access also removes the user from all groups.</p>` : ""}
+    ${u.status === "rejected" && !self ? `<h2>Remove from the app</h2>
+      <p class="small muted">Deletes ${esc(u.name)}'s profile for good. They can't sign in or register again with this account. Their numbers in past publications stay in the history.</p>
+      <button class="btn danger" id="deleteUser" data-busy-disable>Delete user permanently</button>` : ""}
+    <h2>Role</h2>
+    <div class="chips">${[["guest", ROLES.guest], ["trusted", ROLES.trusted], ["admin", ROLES.admin]].map(([k, l]) =>
+      `<button data-role="${k}" class="${u.role === k ? "on" : ""}" ${self ? "disabled" : ""}>${l}</button>`).join("")}</div>
+    ${self ? `<p class="small muted">You can't change your own role.</p>` : ""}
+    ${u.role === "trusted" ? `<h2>Trusted-user permissions</h2>${PERMS.map(([k, l]) => `<label class="switch-row"><span>${esc(l)}</span>
+      <input type="checkbox" data-perm="${k}" ${u.permissions?.[k] ? "checked" : ""}></label>`).join("")}` : ""}
+    <h2>Groups</h2>
+    ${theirs.length ? theirs.map((g) => `<div class="card link" data-go="group/${esc(g.id)}">${esc(g.name)}</div>`).join("") : `<p class="muted">Not in any group.</p>`}`;
+  const ap = $("#approve"); if (ap) ap.onclick = () => run(() => A.setStatus(u, "approved"), `${u.name} approved`);
+  const rj = $("#reject"); if (rj) rj.onclick = () => run(() => A.setStatus(u, "rejected"), `${u.name} rejected`);
+  const du = $("#deleteUser");
+  if (du) du.onclick = () => modal({
+    title: `Delete ${u.name} permanently?`,
+    body: `<p>${esc(u.name)} (${esc(u.email)}) will be removed from the app and can't sign in or register again with this account. This can't be undone.</p>`,
+    ok: "Delete permanently",
+    onOk: async () => {
+      const ok = await run(() => A.deleteUser(u).then(() => true), `${u.name} was removed from the app.`);
+      if (ok) go("users");
+    },
+  });
+  main.querySelectorAll("[data-role]").forEach((b) => (b.onclick = () => { if (b.dataset.role !== u.role) run(() => A.setRole(u, b.dataset.role), `${u.name} is now ${ROLES[b.dataset.role]}`); }));
+  main.querySelectorAll("[data-perm]").forEach((c) => (c.onchange = () => run(() => A.setPermission(u, c.dataset.perm, c.checked))));
+  bindGo(main);
+}
+
+// ---------------------------------------------------------------- admin: groups
+function viewGroups(main) {
+  main.innerHTML = `<h1>Lottery groups</h1>
+    ${S.groups.length ? S.groups.map((g) => `<div class="card link" data-go="group/${esc(g.id)}"><h3>${esc(g.name)}</h3>
+      <div class="muted small">${(g.memberIds || []).length} members · created ${fmt(g.createdAt)}</div></div>`).join("") : `<p class="muted">No groups yet. Use + to create one.</p>`}
+    <button class="btn fab" data-go="group-edit/new" title="New group" aria-label="New group">+</button>`;
+  bindGo(main);
+}
+
+let groupForm = null;
+function viewGroupEdit(main, id) {
+  const existing = id && id !== "new" ? S.groups.find((g) => g.id === id) : null;
+  const key = existing ? existing.id : "new";
+  if (!groupForm || groupForm.key !== key) {
+    groupForm = { key, name: existing?.name || "", members: new Set(existing?.memberIds || []) };
+  }
+  const f = groupForm;
+  const approved = S.users.filter(isApproved);
+  main.innerHTML = `<h1>${existing ? "Edit group" : "New group"}</h1>
+    <label class="field"><span>Group name</span><input type="text" id="gName" value="${esc(f.name)}"></label>
+    <h2>Members (<span id="mCount">${f.members.size}</span>)</h2>
+    <p class="small muted">Only approved users can be added. Up to ${L649.exclusiveLimit} members (Lotto 6/49) or ${lotteryOf("max").exclusiveLimit} members (Lotto Max) get completely non-overlapping numbers.</p>
+    ${approved.map((u) => `<label class="check"><input type="checkbox" data-member="${esc(u.uid)}" ${f.members.has(u.uid) ? "checked" : ""}>
+      <span class="grow"><div>${esc(u.name)}</div><div class="small muted">${esc(u.email)} · ${esc(ROLES[u.role])}</div></span></label>`).join("")}
+    <p><button class="btn block" id="saveGroup" data-busy-disable>Save group</button></p>
+    ${existing ? `<p><button class="btn danger block" id="delGroup">Delete group</button></p>` : ""}`;
+  $("#gName").oninput = (e) => (f.name = e.target.value);
+  main.querySelectorAll("[data-member]").forEach((c) => (c.onchange = () => {
+    if (c.checked) f.members.add(c.dataset.member); else f.members.delete(c.dataset.member);
+    $("#mCount").textContent = f.members.size;
+  }));
+  $("#saveGroup").onclick = async () => {
+    if (!f.name.trim()) { toast("Enter a group name."); return; }
+    const ok = await run(() => A.saveGroup(existing?.id, f.name, f.members).then(() => true), "Group saved");
+    if (ok) { groupForm = null; go(existing ? `group/${existing.id}` : "groups"); }
+  };
+  const del = $("#delGroup");
+  if (del) del.onclick = () => modal({
+    title: `Delete ${existing.name}?`, body: "<p>The group is removed. Its publications stay in the history.</p>", ok: "Delete",
+    onOk: async () => { const ok = await run(() => A.deleteGroup(existing).then(() => true), "Group deleted"); if (ok) { groupForm = null; go("groups"); } },
+  });
+}
+
+// ---------------------------------------------------------------- winning numbers
+// Import CSV: the file is read in the browser; only the draws are saved.
+let winImport = null; // { fileName, toAdd, alreadySaved, errors, lottery }
+/** Which lottery the history page shows (and new draws / imports are for). */
+let winLottery = L649;
+const winDates = (lottery) => S.winning.filter((w) => w.lottery.id === lottery.id).map((w) => w.drawDate);
+
+function lotteryChips(selected, attr) {
+  return `<div class="chips" role="group" aria-label="Lottery">${LOTTERIES.map((l) =>
+    `<button type="button" class="chip pick ${l.id === selected.id ? "on" : ""}" ${attr}="${l.id}" aria-pressed="${l.id === selected.id}">${esc(l.name)}</button>`).join("")}</div>`;
+}
+
+function importCardHtml() {
+  if (!winImport) {
+    const example = winLottery.goldBall ? "2026-12-09,04,12,24,37,41,44,01,50958596-01,8013687" : "2026-12-11,03,09,17,25,31,44,50,12,8013687";
+    return `<div class="card"><h3>Import ${esc(winLottery.name)} draws from a CSV file</h3>
+      <p class="muted small">Add many past draws at once. One draw per line: <code>${csvColumns(winLottery)}</code>, for example
+      <code>${example}</code>. Draws already saved are skipped.</p>
+      <label class="btn secondary">Import CSV<input type="file" id="csvFile" accept=".csv,text/csv,text/plain" hidden></label></div>`;
+  }
+  const { fileName, toAdd, alreadySaved, errors } = winImport;
+  const dates = toAdd.map((d) => d.drawDate).sort();
+  return `<div class="card"><h3>Import ${esc(fileName)} (${esc(winImport.lottery.name)})</h3>
+    <ul class="small">
+      <li><b>${toAdd.length}</b> new draw${toAdd.length === 1 ? "" : "s"} to add${toAdd.length ? ` (${esc(dates[0])} to ${esc(dates[dates.length - 1])})` : ""}</li>
+      <li>${alreadySaved.length} already saved — skipped</li>
+      <li>${errors.length} line${errors.length === 1 ? "" : "s"} with problems — skipped</li>
+    </ul>
+    ${errors.length ? `<div class="small error-list">${errors.slice(0, 20).map((e) => `<div>Line ${e.line}: ${esc(e.message)}</div>`).join("")}${errors.length > 20 ? `<div>…and ${errors.length - 20} more</div>` : ""}</div>` : ""}
+    <div class="row">
+      <button class="btn ${toAdd.length ? "" : "disabled"}" id="csvGo" ${toAdd.length ? "" : "disabled"}>Import ${toAdd.length} draw${toAdd.length === 1 ? "" : "s"}</button>
+      <button class="btn secondary" id="csvCancel">Cancel</button>
+    </div></div>`;
+}
+
+function bindImport(main) {
+  const input = main.querySelector("#csvFile");
+  if (input) input.onchange = async () => {
+    const file = input.files[0];
+    input.value = "";
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { toast("That file is too large for a draw list (over 2 MB)."); return; }
+    const lottery = winLottery;
+    const { draws, errors } = parseDrawCsv(await file.text(), lottery);
+    if (!draws.length && !errors.length) { toast("That file has no draws in it."); return; }
+    const { toAdd, alreadySaved } = splitNewDraws(draws, winDates(lottery));
+    winImport = { fileName: file.name, toAdd, alreadySaved, errors, lottery };
+    viewWinning(main);
+  };
+  const cancel = main.querySelector("#csvCancel");
+  if (cancel) cancel.onclick = () => { winImport = null; viewWinning(main); };
+  const goBtn = main.querySelector("#csvGo");
+  if (goBtn) goBtn.onclick = async () => {
+    const plan = winImport;
+    // Re-check against the latest list in case draws were added meanwhile.
+    const { toAdd } = splitNewDraws(plan.toAdd, winDates(plan.lottery));
+    if (!toAdd.length) { toast("Those draws are already saved."); winImport = null; viewWinning(main); return; }
+    const ok = await run(() => A.importWinning(toAdd, plan.lottery).then(() => true), `${toAdd.length} draw${toAdd.length === 1 ? "" : "s"} imported`);
+    if (ok) { winImport = null; viewWinning(main); }
+  };
+}
+
+function viewWinning(main) {
+  const admin = isAdmin(S.me);
+  const lot = winLottery;
+  const list = S.winning.filter((w) => w.lottery.id === lot.id);
+  main.innerHTML = `<h1>Winning numbers history</h1>
+    ${lotteryChips(lot, "data-winlot")}
+    <p class="muted">${list.length} ${esc(lot.name)} draws recorded (drawn every ${esc(lot.drawDays)}). These combinations are never generated again.</p>
+    ${admin ? importCardHtml() : ""}
+    ${list.map((w) => `<div class="card ${admin ? "link" : ""}" ${admin ? `data-go="winning-edit/${esc(w.id)}"` : ""}>
+      <h3>${esc(w.drawDate)}</h3>
+      <div class="balls">${sortNums(w.numbers || []).map((n) => `<span class="ball">${two(n)}</span>`).join("")} <span>+</span> <span class="ball hi">${two(w.bonus)}</span></div>
+      <div class="muted small">${[w.goldenBall ? `Golden Ball ${esc(w.goldenBall)}` : "", `Encore ${esc(w.encore)}`].filter(Boolean).join(" · ")}</div>
+      ${w.maxMillionsSets.length ? `<div class="muted small">MAXMILLIONS: ${w.maxMillionsSets.length} set${w.maxMillionsSets.length === 1 ? "" : "s"}</div>
+        ${w.maxMillionsSets.map((set) => balls(set, "sm muted")).join("")}` : ""}</div>`).join("")}
+    ${admin ? `<button class="btn fab" data-go="winning-edit/new" title="Add draw" aria-label="Add draw">+</button>` : ""}`;
+  main.querySelectorAll("[data-winlot]").forEach((b) => (b.onclick = () => {
+    winLottery = lotteryOf(b.dataset.winlot);
+    if (winImport && winImport.lottery.id !== winLottery.id) winImport = null;
+    viewWinning(main);
+  }));
+  bindGo(main);
+  if (admin) bindImport(main);
+}
+
+// ---- reading a draw from a photo, entirely in the browser (the photo is never uploaded or kept)
+let tesseractMod = null;
+/**
+ * Finds the lottery balls in a grey image: a ball's ring is a dark, roughly round shape with a hole
+ * that has other shapes (the digits) inside it.
+ */
+function findBallRings(gray, w, h) {
+  const dark = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) dark[i] = gray[i] < 150 ? 1 : 0;
+  const label = new Int32Array(w * h);
+  const comps = [];
+  const stack = new Int32Array(w * h);
+  for (let start = 0; start < w * h; start++) {
+    if (!dark[start] || label[start]) continue;
+    const id = comps.length + 1;
+    let sp = 0, n = 0, x0 = w, y0 = h, x1 = 0, y1 = 0;
+    stack[sp++] = start; label[start] = id;
+    while (sp) {
+      const p = stack[--sp]; n++;
+      const x = p % w, y = (p / w) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x > 0 && dark[p - 1] && !label[p - 1]) { label[p - 1] = id; stack[sp++] = p - 1; }
+      if (x < w - 1 && dark[p + 1] && !label[p + 1]) { label[p + 1] = id; stack[sp++] = p + 1; }
+      if (y > 0 && dark[p - w] && !label[p - w]) { label[p - w] = id; stack[sp++] = p - w; }
+      if (y < h - 1 && dark[p + w] && !label[p + w]) { label[p + w] = id; stack[sp++] = p + w; }
+    }
+    comps.push({ n, x0, y0, x1, y1 });
+  }
+  const rings = [];
+  for (const c of comps) {
+    const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1;
+    if (bw < 24 || bw > w * 0.2 || bh / bw < 0.75 || bh / bw > 1.33) continue;
+    if (c.n / (bw * bh) > 0.72) continue; // solid shapes aren't rings
+    const inside = comps.some((d) => d !== c && d.n > 8 && d.x0 > c.x0 && d.x1 < c.x1 && d.y0 > c.y0 && d.y1 < c.y1 && (d.y1 - d.y0) > bh * 0.2);
+    if (inside) rings.push({ cx: (c.x0 + c.x1) / 2, cy: (c.y0 + c.y1) / 2, r: (bw + bh) / 4 });
+  }
+  return rings;
+}
+
+/** Whitens each ball's outer band (ring plus soft edges), keeping only the middle with the number. */
+function eraseBallRings(gray, w, h, rings) {
+  for (const { cx, cy, r } of rings) {
+    const keep = r * 0.68, reach = r * 1.15;
+    for (let y = Math.max(0, Math.floor(cy - reach)); y <= Math.min(h - 1, Math.ceil(cy + reach)); y++)
+      for (let x = Math.max(0, Math.floor(cx - reach)); x <= Math.min(w - 1, Math.ceil(cx + reach)); x++)
+        if (Math.hypot(x - cx, y - cy) > keep) gray[y * w + x] = 255;
+  }
+}
+
+/**
+ * Reads the number inside each ball on its own (enlarged, black and white, digits only), then keeps
+ * the balls that hold a two-digit 01–49 and are the same size as most of the others (drops icons).
+ * Returns them in reading order: row by row, left to right.
+ */
+async function readBalls(worker, gray, w, rings, top = 49) {
+  const S = 4, reads = [];
+  await worker.setParameters({ tessedit_pageseg_mode: "7", tessedit_char_whitelist: "0123456789" });
+  for (const { cx, cy, r } of rings) {
+    // Retry with a darker and a lighter black/white cut-off if the first read isn't a valid number.
+    for (const cut of [150, 120, 185]) {
+    const keep = r * 0.66, size = Math.ceil(keep * 2) * S, padPx = 20;
+    const k = document.createElement("canvas");
+    k.width = k.height = size + padPx * 2;
+    const kg = k.getContext("2d");
+    const id = kg.createImageData(k.width, k.height);
+    id.data.fill(255);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const sx = Math.round(cx - keep + x / S), sy = Math.round(cy - keep + y / S);
+        if (Math.hypot(sx - cx, sy - cy) > keep || sx < 0 || sy < 0 || sx >= w) continue;
+        const v = gray[sy * w + sx] < cut ? 0 : 255;
+        const o = ((y + padPx) * k.width + (x + padPx)) * 4;
+        id.data[o] = id.data[o + 1] = id.data[o + 2] = v;
+      }
+    kg.putImageData(id, 0, 0);
+    const t = (await worker.recognize(k)).data.text.replace(/\D/g, "");
+    k.width = k.height = 0;
+    if (/^\d{2}$/.test(t) && +t >= 1 && +t <= top) { reads.push({ cx, cy, r, n: +t }); break; }
+    }
+  }
+  await worker.setParameters({ tessedit_char_whitelist: "" });
+  if (!reads.length) return [];
+  const med = reads.map((b) => b.r).sort((a, b) => a - b)[Math.floor(reads.length / 2)];
+  const balls = reads.filter((b) => Math.abs(b.r - med) <= med * 0.2);
+  balls.sort((a, b) => (Math.abs(a.cy - b.cy) < med ? a.cx - b.cx : a.cy - b.cy));
+  return balls.map((b) => b.n);
+}
+
+async function readPhotoText(file, onProgress, top = 49) {
+  if (!tesseractMod) tesseractMod = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
+  const Tesseract = tesseractMod.default || tesseractMod;
+  const bmp = await createImageBitmap(file);
+  // Balls are found and read at the photo's own size (enlarging first made some digits misread).
+  const n = document.createElement("canvas");
+  n.width = bmp.width; n.height = bmp.height;
+  const ng = n.getContext("2d", { willReadFrequently: true });
+  ng.drawImage(bmp, 0, 0);
+  const nd = ng.getImageData(0, 0, n.width, n.height).data;
+  const nGray = new Uint8ClampedArray(n.width * n.height);
+  for (let i = 0, j = 0; j < nGray.length; i += 4, j++) nGray[j] = 0.299 * nd[i] + 0.587 * nd[i + 1] + 0.114 * nd[i + 2];
+  const nRings = findBallRings(nGray, n.width, n.height);
+  const nw = n.width;
+  n.width = n.height = 0;
+  const scale = Math.min(2, Math.max(1, 1400 / bmp.width), 2400 / bmp.width);
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  const img = g.getImageData(0, 0, c.width, c.height);
+  const gray = new Uint8ClampedArray(c.width * c.height);
+  for (let i = 0, j = 0; j < gray.length; i += 4, j++) gray[j] = 0.299 * img.data[i] + 0.587 * img.data[i + 1] + 0.114 * img.data[i + 2];
+  const rings = nRings.map((b) => ({ cx: b.cx * scale, cy: b.cy * scale, r: b.r * scale }));
+  const worker = await Tesseract.createWorker("eng", 1, { logger: (m) => m.status === "recognizing text" && onProgress?.(m.progress) });
+  const cleaned = document.createElement("canvas");
+  try {
+    // 1) Each ball read on its own: the most reliable source for the numbers.
+    const balls = await readBalls(worker, nGray, nw, nRings, top);
+    // 2) Whole-page text (date, bonus, Gold Ball, Encore): rings erased, "scattered text" and block
+    //    layouts, plus the untouched photo.
+    eraseBallRings(gray, c.width, c.height, rings);
+    for (let i = 0, j = 0; j < gray.length; i += 4, j++) { img.data[i] = img.data[i + 1] = img.data[i + 2] = gray[j]; img.data[i + 3] = 255; }
+    cleaned.width = c.width; cleaned.height = c.height;
+    cleaned.getContext("2d").putImageData(img, 0, 0);
+    const texts = [];
+    for (const psm of ["11", "6"]) {
+      await worker.setParameters({ tessedit_pageseg_mode: psm });
+      texts.push((await worker.recognize(cleaned)).data.text);
+    }
+    await worker.setParameters({ tessedit_pageseg_mode: "3" });
+    texts.push((await worker.recognize(c)).data.text);
+    return { texts, balls };
+  } finally {
+    await worker.terminate();
+    c.width = c.height = cleaned.width = cleaned.height = 0;
+  }
+}
+
+/**
+ * Combines what each pass found, field by field. Numbers read ball by ball win when there are at
+ * least 6 (the 7th ball in reading order is the bonus).
+ */
+function mergeDraws(results, balls = [], lottery = L649) {
+  const pick = (fn) => results.map(fn).find((v) => v);
+  const want = lottery.pick;
+  const r = {
+    date: pick((x) => x.date) || "",
+    // A full set (6, or 7 for Lotto Max) if any pass found one, otherwise the longest partial list.
+    numbers: pick((x) => (x.numbers.length === want ? x.numbers : null)) || results.map((x) => x.numbers).sort((a, b) => b.length - a.length)[0] || [],
+    bonus: null,
+    golden: pick((x) => x.golden) || "",
+    encore: pick((x) => x.encore) || "",
+  };
+  const distinct = [...new Set(balls)];
+  // Balls in reading order: the first `want` are the winning numbers, the next one is the bonus.
+  if (distinct.length >= want) r.numbers = distinct.slice(0, want).sort((a, b) => a - b);
+  r.bonus = (distinct.length >= want + 1 ? distinct[want] : null) ||
+    results.map((x) => x.bonus).find((b) => b && !r.numbers.includes(b)) || null;
+  r.found = (r.date ? 1 : 0) + (r.numbers.length === want ? 1 : 0) + (r.bonus ? 1 : 0) + (r.golden ? 1 : 0) + (r.encore ? 1 : 0);
+  r.total = lottery.goldBall ? 5 : 4;
+  return r;
+}
+
+let winForm = null;
+function viewWinningEdit(main, id) {
+  const existing = id && id !== "new" ? S.winning.find((w) => w.id === id) : null;
+  const lot = existing ? existing.lottery : winLottery;
+  const key = existing ? existing.id : `new-${lot.id}`;
+  if (!winForm || winForm.key !== key) {
+    winForm = {
+      key, date: existing?.drawDate || "", numbers: new Set(existing?.numbers || []),
+      bonus: existing ? two(existing.bonus) : "", golden: existing?.goldenBall || "", encore: existing?.encore || "",
+      // MAXMILLIONS sets, one per line ("03 09 17 25 31 44 50").
+      maxMillions: (existing?.maxMillionsSets || []).map((set) => set.map(two).join(" ")).join("\n"),
+    };
+  }
+  const f = winForm;
+  main.innerHTML = `<h1>${existing ? "Edit" : "Add"} ${esc(lot.name)} draw</h1>
+    <div class="card">
+      <h3>Scan from photo</h3>
+      <p class="small muted">Choose or take a photo of the draw results (OLG app, olg.ca or a screenshot). The text is read in this browser and the photo isn't uploaded or kept.</p>
+      <label class="btn secondary" id="scanLabel">Choose photo<input type="file" accept="image/*" id="scanFile" hidden></label>
+      <p class="small ${f.scanError ? "error" : "muted"}" id="scanMsg">${esc(f.scanMsg || "")}</p>
+    </div>
+    <p class="small muted">Or enter the draw by hand:</p>
+    <label class="field"><span>Draw date</span><input type="date" id="wDate" value="${esc(f.date)}"></label>
+    <h2>Winning numbers</h2>${pickerHtml("win", f.numbers, lot)}
+    <label class="field"><span>Bonus number (01–${lot.max})</span><input type="text" inputmode="numeric" id="wBonus" maxlength="2" value="${esc(f.bonus)}"></label>
+    ${lot.goldBall ? `<label class="field"><span>Golden Ball (XXXXXXXX-XX)</span><input type="text" inputmode="numeric" id="wGolden" maxlength="11" value="${esc(f.golden)}"></label>` : ""}
+    <label class="field"><span>Encore (7 digits)</span><input type="text" inputmode="numeric" id="wEncore" maxlength="7" value="${esc(f.encore)}"></label>
+    ${lot.maxMillions ? `<label class="field"><span>MAXMILLIONS numbers (optional)</span>
+      <textarea id="wMaxMillions" rows="3" placeholder="One set of ${lot.pick} numbers per line">${esc(f.maxMillions)}</textarea>
+      <span class="small muted">Only on draws that had MAXMILLIONS.</span></label>` : ""}
+    <p><button class="btn block" id="saveWin" data-busy-disable>Save</button></p>`;
+  bindPicker(main, "win", f.numbers, null, lot.pick);
+  $("#scanFile").onchange = async (e) => {
+    const input = e.target;
+    const file = input.files && input.files[0];
+    input.value = ""; // let go of the photo straight away
+    if (!file) return;
+    const msg = $("#scanMsg");
+    $("#scanLabel").classList.add("disabled");
+    msg.className = "small muted";
+    msg.textContent = "Reading the photo… (the first time also loads the text reader, about 10 MB)";
+    setBusy(1);
+    try {
+      const { texts, balls } = await readPhotoText(file, (p) => { msg.textContent = `Reading the photo… ${Math.round(p * 100)}%`; }, lot.max);
+      const r = mergeDraws(texts.map((t) => parseDrawText(t, lot)), balls, lot);
+      if (r.found === 0 && !r.numbers.length) {
+        f.scanError = true;
+        f.scanMsg = "No draw details found in that photo. Try a sharper, closer photo, or enter the numbers by hand.";
+      } else {
+        if (r.date) f.date = r.date;
+        if (r.numbers.length) f.numbers = new Set(r.numbers);
+        if (r.bonus) f.bonus = two(r.bonus);
+        if (r.golden) f.golden = r.golden;
+        if (r.encore) f.encore = r.encore;
+        f.scanError = false;
+        f.scanMsg = `Filled in ${r.found} of ${r.total} details from the photo${r.numbers.length && r.numbers.length < lot.pick ? ` (only ${r.numbers.length} of the ${lot.pick} numbers were readable: add the rest)` : ""}. Check everything against the photo before saving.`;
+      }
+    } catch (err) {
+      console.error(err);
+      f.scanError = true;
+      f.scanMsg = "Couldn't read the photo. You can enter the numbers by hand.";
+    } finally {
+      setBusy(-1);
+      if (winForm === f && location.hash.includes("winning-edit")) viewWinningEdit(main, id);
+    }
+  };
+  $("#wDate").oninput = (e) => (f.date = e.target.value);
+  $("#wBonus").oninput = (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 2); f.bonus = e.target.value; };
+  const mmEl = $("#wMaxMillions");
+  if (mmEl) mmEl.oninput = (e) => (f.maxMillions = e.target.value);
+  const goldEl = $("#wGolden");
+  if (goldEl) goldEl.oninput = (e) => {
+    const d = e.target.value.replace(/\D/g, "").slice(0, 10);
+    e.target.value = d.length > 8 ? `${d.slice(0, 8)}-${d.slice(8)}` : d;
+    f.golden = e.target.value;
+  };
+  $("#wEncore").oninput = (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 7); f.encore = e.target.value; };
+  $("#saveWin").onclick = async () => {
+    const nums = sortNums([...f.numbers]);
+    const bonus = Number(f.bonus);
+    const maxMillions = lot.maxMillions
+      ? f.maxMillions.split(/\r?\n/).filter((l) => l.trim()).map((l) => sortNums((l.match(/\d{1,2}/g) || []).map(Number)))
+      : [];
+    const mmProblem = maxMillions.map((set, i) => { const v = validate(set, lot); return v ? `MAXMILLIONS line ${i + 1}: ${v}` : null; }).find(Boolean);
+    const problem =
+      validate(nums, lot) ||
+      (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) ? "Pick the draw date." : null) ||
+      (!(bonus >= 1 && bonus <= lot.max) ? `Bonus number must be 01–${lot.max}.` : null) ||
+      (nums.includes(bonus) ? `Bonus number can't be one of the ${lot.pick} winning numbers.` : null) ||
+      (lot.goldBall && !/^\d{8}-\d{2}$/.test(f.golden) ? "Golden Ball must look like XXXXXXXX-XX." : null) ||
+      (!/^\d{7}$/.test(f.encore) ? "Encore must be 7 digits." : null) ||
+      mmProblem ||
+      (S.winning.some((w) => w.id !== existing?.id && w.lottery.id === lot.id && w.drawDate === f.date) ? `A ${lot.name} record for ${f.date} already exists.` : null);
+    if (problem) { toast(problem); return; }
+    const record = { lottery: lot, drawDate: f.date, numbers: nums, bonus, goldenBall: lot.goldBall ? f.golden : "", encore: f.encore, maxMillions };
+    const ok = await run(() => A.saveWinning(existing?.id, record).then(() => true), "Winning numbers saved");
+    if (ok) { winForm = null; go("winning"); }
+  };
+}
+
+// ---------------------------------------------------------------- generate & publish
+const eligible = (g) => S.users.filter((u) => (g.memberIds || []).includes(u.uid) && isApproved(u));
+
+async function doGenerate(g) {
+  const members = eligible(g);
+  if (!members.length) { toast("This group has no approved members."); return; }
+  S.draft = null; S.draftGroupId = g.id;
+  const lot = S.draftLottery;
+  await run(async () => {
+    const excluded = await A.loadExcluded();
+    // Combinations in rounds that are still open aren't reserved yet; avoid them too.
+    S.pubs.filter((p) => p.isOpen).forEach((p) => p.assignmentList.forEach((a) => excluded.add(comboKey(a.numbers))));
+    try {
+      const combos = generate(members.length, excluded, { lottery: lot });
+      S.draft = members.map((user, i) => ({ user, nums: combos[i] }));
+      await setDoc(doc(collection(db, "auditLog")), auditDoc("NUMBERS_GENERATED", `${g.name}: ${combos.length} ${lot.name} combinations generated for review`));
+    } catch (e) {
+      if (e instanceof NotEnoughCombinationsError) alertBox(e.message); else throw e;
+    }
+  });
+  render();
+}
+
+function viewGenerate(main) {
+  const g = S.groups.find((x) => x.id === S.draftGroupId);
+  const n = g ? eligible(g).length : 0;
+  const lot = S.draftLottery;
+  let h = `<h1>Generate & publish</h1>`;
+  if (!S.draft) {
+    h += `<h2>1. Choose the lottery</h2>${lotteryChips(lot, "data-genlot")}
+      <p class="muted small">${esc(lot.name)}: ${lot.pick} numbers from 1 to ${lot.max}, drawn every ${esc(lot.drawDays)}.</p>`;
+    h += `<h2>2. Choose a group</h2>`;
+    h += S.groups.length ? S.groups.map((x) => `<label class="check"><input type="radio" name="grp" value="${esc(x.id)}" ${x.id === S.draftGroupId ? "checked" : ""}>
+      <span class="grow"><div>${esc(x.name)}</div><div class="small muted">${eligible(x).length} approved members</div></span></label>`).join("") : `<p class="muted">Create a group first.</p>`;
+    h += `<h2>3. Generate</h2><p class="muted">${!g ? "Select a group above." :
+      n <= lot.exclusiveLimit ? `${n} members: every member gets ${lot.pick} numbers and no number is shared between members.`
+        : `${n} members: numbers may repeat between members, but every combination is unique.`}</p>
+      <p class="muted small">Past winning combinations and every combination ever published are excluded.</p>
+      <button class="btn block" id="genBtn" ${g ? "" : "disabled"} data-busy-disable>Generate ${esc(lot.name)} combinations</button>`;
+  } else {
+    h += `<div class="card mine"><h3>Review — ${esc(g?.name || "")} · ${esc(lot.name)}</h3><div class="muted small">Not sent yet. Members see these after you send them for review.</div></div>`;
+    h += S.draft.map(({ user, nums }) => `<div class="card"><h3>${esc(user.name)}</h3>${balls(nums)}</div>`).join("");
+    h += `<div class="row" style="margin:12px 0"><button class="btn outline grow" id="regen" data-busy-disable>Regenerate</button>
+      <button class="btn outline grow" id="discard" data-busy-disable>Discard</button></div>
+      <button class="btn block" id="publish" data-busy-disable>Send to members for review</button>`;
+  }
+  h += `<p class="small muted" style="margin-top:20px">These combinations are for group organisation and entertainment. Excluding past winners does not improve the odds of any future draw.</p>`;
+  main.innerHTML = h;
+  main.querySelectorAll("[data-genlot]").forEach((b) => (b.onclick = () => { S.draftLottery = lotteryOf(b.dataset.genlot); render(); }));
+  main.querySelectorAll('input[name="grp"]').forEach((r) => (r.onchange = () => { S.draftGroupId = r.value; render(); }));
+  const gb = $("#genBtn"); if (gb) gb.onclick = () => g && doGenerate(g);
+  const rg = $("#regen"); if (rg) rg.onclick = () => g && doGenerate(g);
+  const ds = $("#discard"); if (ds) ds.onclick = () => { S.draft = null; render(); };
+  const pb = $("#publish");
+  if (pb) pb.onclick = () => modal({
+    title: "Send to members?",
+    body: `<p>Every member of ${esc(g?.name || "the group")} can review their ${esc(lot.name)} numbers, change them as often as they like, and lock them in. When everyone has locked in, you lock the round and publish the final numbers.</p>`,
+    ok: "Send",
+    onOk: async () => {
+      setBusy(1);
+      try {
+        const pid = await A.sendForReview(g, S.draft, lot);
+        S.draft = null;
+        toast("Sent to the group. Members can now review and lock in their numbers.");
+        go(`pub/${pid}`);
+      } catch (e) {
+        console.error(e);
+        toast(friendly(e));
+      } finally { setBusy(-1); }
+      return false;
+    },
+  });
+}
+
+// ---------------------------------------------------------------- audit
+function viewAudit(main) {
+  main.innerHTML = `<h1>Audit trail</h1>` + (S.audit.length ? S.audit.map((e) => `<div class="card">
+    <div class="row"><strong class="grow">${esc((e.action || "").replace(/_/g, " "))}</strong><span class="muted small">${fmt(e.at)}</span></div>
+    <div>${esc(e.details)}</div><div class="muted small">by ${esc(e.byName)}</div></div>`).join("") : `<p class="muted">No activity yet.</p>`);
+}
+
+render();

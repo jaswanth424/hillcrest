@@ -1,0 +1,10 @@
+{
+  "name": "lottogroup649-functions",
+  "description": "Sends FCM push notifications to group members when numbers are published or modified",
+  "main": "index.js",
+  "engines": { "node": "20" },
+  "dependencies": {
+    "firebase-admin": "^12.7.0",
+    "firebase-functions": "^6.1.1"
+  }
+}

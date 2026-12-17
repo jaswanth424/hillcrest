@@ -1,0 +1,11 @@
+{
+  "password": "demo-pass-649",
+  "users": [
+    { "uid": "demoAlex", "name": "Alex Admin", "email": "alex@demo.test", "role": "admin", "status": "approved" },
+    { "uid": "demoSam", "name": "Sam Lee", "email": "sam@demo.test", "role": "guest", "status": "approved" },
+    { "uid": "demoPriya", "name": "Priya Shah", "email": "priya@demo.test", "role": "trusted", "status": "approved" },
+    { "uid": "demoMarco", "name": "Marco Rossi", "email": "marco@demo.test", "role": "guest", "status": "approved" },
+    { "uid": "demoNina", "name": "Nina Brown", "email": "nina@demo.test", "role": "guest", "status": "approved" },
+    { "uid": "demoOmar", "name": "Omar Khan", "email": "omar@demo.test", "role": "guest", "status": "pending" }
+  ]
+}

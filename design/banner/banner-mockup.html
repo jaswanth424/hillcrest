@@ -1,0 +1,27 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Banner mockup</title><link rel="stylesheet" href="../../web/public/styles.css"><style>
+.court-banner{position:relative;height:150px;background:url(court-banner.svg) center/cover no-repeat #1D4ED8;color:#fff;display:flex;flex-direction:column}
+.court-banner::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(11,31,92,.35),rgba(11,31,92,0) 35%,rgba(11,31,92,0) 70%,rgba(11,31,92,.25))}
+.court-banner .topbar{position:relative;background:none;z-index:1}
+.court-banner .brandwrap{position:relative;z-index:1;display:flex;align-items:center;gap:12px;margin:auto 16px 14px;}
+.court-banner .logo{width:52px;height:52px;border-radius:14px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.35);flex:none}
+.court-banner .logo svg{display:block;transform:scale(1.5)}
+.court-banner .title{background:rgba(11,31,92,.78);padding:6px 14px;border-radius:12px;backdrop-filter:blur(2px)}
+.court-banner .title b{display:block;font-size:1.35rem;line-height:1.2}.court-banner .title span{font-size:.85rem;opacity:.9}
+@media (max-width:600px){.court-banner{height:132px}.court-banner .title b{font-size:1.1rem}.court-banner .logo{width:44px;height:44px}}
+</style></head><body>
+<div class="court-banner">
+  <header class="topbar"><span class="spacer"></span><span class="who">Admin</span><button class="text-btn">Sign out</button></header>
+  <div class="brandwrap"><div class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="100%" height="100%"><defs></defs><rect width="108" height="108" fill="#1D4ED8"/><rect x="30" y="26" width="48" height="56" fill="#16A34A" stroke="#FFFFFF" stroke-width="2"/><line x1="54" y1="26" x2="54" y2="82" stroke="#FFFFFF" stroke-width="1.5"/><line x1="30" y1="45" x2="78" y2="45" stroke="#FFFFFF" stroke-width="1.5"/><line x1="30" y1="63" x2="78" y2="63" stroke="#FFFFFF" stroke-width="1.5"/><rect x="27" y="52.5" width="54" height="3" fill="#F8FAFC"/><rect x="27" y="53.5" width="54" height="1" fill="#94A3B8"/><circle cx="54.00" cy="54.78" r="13" fill="#00000035" /><circle cx="54.00" cy="54.00" r="13" fill="#D4F04A" /><circle cx="63.88" cy="54.00" r="1.105" fill="#8DA81F" /><circle cx="61.99" cy="59.81" r="1.105" fill="#8DA81F" /><circle cx="57.05" cy="63.40" r="1.105" fill="#8DA81F" /><circle cx="50.95" cy="63.40" r="1.105" fill="#8DA81F" /><circle cx="46.01" cy="59.81" r="1.105" fill="#8DA81F" /><circle cx="44.12" cy="54.00" r="1.105" fill="#8DA81F" /><circle cx="46.01" cy="48.19" r="1.105" fill="#8DA81F" /><circle cx="50.95" cy="44.60" r="1.105" fill="#8DA81F" /><circle cx="57.05" cy="44.60" r="1.105" fill="#8DA81F" /><circle cx="61.99" cy="48.19" r="1.105" fill="#8DA81F" /><path transform="translate(49.03,50.50) scale(0.700)" d="M4.5,10 L4.5,0 L0,6.5 L6,6.5" fill="none" stroke="#0B1F5C" stroke-width="2.60" stroke-linecap="round" stroke-linejoin="round"/><path transform="translate(54.77,50.50) scale(0.700)" d="M6,3.5 A3,3.2 0 1 0 6,3.6 M6,3.5 L6,6.5 Q6,10 2.5,10 L1,10" fill="none" stroke="#0B1F5C" stroke-width="2.60" stroke-linecap="round" stroke-linejoin="round"/></svg>
+</div><div class="title"><b>Lotto Group 6/49</b><span>Hillcrest Pickleball</span></div></div>
+</div>
+<main class="container">
+  <h1>Welcome back</h1>
+  <div class="card hero"><h3>Your numbers for HillcrestPickleball</h3>
+    <div class="balls"><span class="ball">04</span><span class="ball">12</span><span class="ball">24</span><span class="ball">37</span><span class="ball">41</span><span class="ball">44</span></div>
+    <p class="muted small">Review them, change them if you like, then lock them in.</p></div>
+  <div class="grid-tiles">
+    <div class="card link"><h3>Winning numbers history</h3><p class="muted small">107 past draws</p></div>
+    <div class="card link"><h3>Groups</h3><p class="muted small">1 group</p></div>
+  </div>
+</main></body></html>

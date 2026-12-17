@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="432" height="432">
+  <defs></defs>
+  <rect width="108" height="42" fill="#FF9933"/>
+  <rect y="42" width="108" height="24" fill="#FFFFFF"/>
+  <rect y="66" width="108" height="42" fill="#138808"/>
+  <circle cx="54" cy="55.5" r="19" fill="#00000030" />
+  <circle cx="54" cy="54" r="19" fill="#FFFFFF" stroke="#0B1F5C" stroke-width="2.5"/>
+  <circle cx="54" cy="54" r="14.5" fill="none" stroke="#FF9933" stroke-width="1.2" stroke-dasharray="2.4 2"/>
+  <path transform="translate(39.47,49.25) scale(0.950)" d="M0,6.6 A3,3.2 0 1 0 0,6.5 M0,6.6 L0,4.5 Q0,0 4,0 L5.5,0" fill="none" stroke="#0B1F5C" stroke-width="2.21" stroke-linecap="round" stroke-linejoin="round"/>
+  <path transform="translate(47.26,49.25) scale(0.950)" d="M5.5,0 L0.5,10" fill="none" stroke="#0B1F5C" stroke-width="2.21" stroke-linecap="round" stroke-linejoin="round"/>
+  <path transform="translate(55.05,49.25) scale(0.950)" d="M4.5,10 L4.5,0 L0,6.5 L6,6.5" fill="none" stroke="#0B1F5C" stroke-width="2.21" stroke-linecap="round" stroke-linejoin="round"/>
+  <path transform="translate(62.84,49.25) scale(0.950)" d="M6,3.5 A3,3.2 0 1 0 6,3.6 M6,3.5 L6,6.5 Q6,10 2.5,10 L1,10" fill="none" stroke="#0B1F5C" stroke-width="2.21" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

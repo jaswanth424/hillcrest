@@ -1,0 +1,16 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+app/google-services.json
+functions/node_modules/
+.firebase/
+tests/rules/node_modules/
+*-debug.log
+
+# Not for the public repository: private screenshots and local working notes
+*.jpeg
+CLAUDE.md
+.claude/settings.local.json

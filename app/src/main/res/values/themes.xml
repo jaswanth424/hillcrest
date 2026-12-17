@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.LottoGroup" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#FF1D4ED8</item>
+    </style>
+</resources>

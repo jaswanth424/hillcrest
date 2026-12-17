@@ -1,0 +1,195 @@
+rules_version = '2';
+
+// Security rules for Lotto Group 6/49 (Lotto 6/49 and Lotto Max). Deploy with:  firebase deploy --only firestore:rules
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // The first administrator. Must match ADMIN_EMAIL in gradle.properties.
+    function isBootstrapAdmin() {
+      return request.auth.token.email == 'jkrseneca@gmail.com';
+    }
+
+    function signedIn() { return request.auth != null; }
+    function meDoc() { return get(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function isApproved() { return hasProfile() && meDoc().data.status == 'approved'; }
+    function isAdmin() { return isApproved() && meDoc().data.role == 'admin'; }
+
+    // ---------- users ----------
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+
+      // Registration: everyone starts as a pending guest, except the bootstrap admin.
+      // An account an admin removed permanently can't create a profile again.
+      allow create: if signedIn() && request.auth.uid == uid
+        && !exists(/databases/$(database)/documents/removedUsers/$(uid))
+        && request.resource.data.email == request.auth.token.email.lower()
+        && (
+          (request.resource.data.role == 'guest' && request.resource.data.status == 'pending')
+          || (isBootstrapAdmin() && request.resource.data.role == 'admin' && request.resource.data.status == 'approved')
+        );
+
+      // Admins manage everything; a user may only change their own name, phone, push tokens and
+      // current session (one active session per user: sessionId, sessionAt, sessionDevice).
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['fcmTokens', 'name', 'phone', 'sessionId', 'sessionAt', 'sessionDevice']));
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- groups ----------
+    match /groups/{groupId} {
+      allow read: if isAdmin() || (isApproved() && request.auth.uid in resource.data.memberIds);
+      allow write: if isAdmin();
+    }
+
+    // ---------- historical winning numbers (public draw results) ----------
+    match /winningNumbers/{id} {
+      allow read: if isApproved();
+      allow write: if isAdmin();
+    }
+
+    // ---------- publications ----------
+    // status "open": members may change their numbers any number of times and lock them in.
+    // Only an admin can release a lock, and only an admin can finalize (status "final").
+    match /publications/{pubId} {
+      allow read: if isAdmin() || (isApproved() && request.auth.uid in resource.data.memberIds);
+      allow create: if isAdmin() && request.resource.data.adminUid == request.auth.uid;
+      allow delete: if false; // publications are permanent
+      allow update: if isAdmin() || isMemberEdit();
+    }
+
+    // A member changes their OWN numbers (any numbers; the app warns about reused combinations
+    // and the member confirms), or locks them in, while the round is open and they haven't locked in.
+    function isMemberEdit() {
+      let uid = request.auth.uid;
+      let before = resource.data.assignments[uid];
+      let after = request.resource.data.assignments[uid];
+      return isApproved()
+        && uid in resource.data.memberIds
+        && resource.data.status == 'open'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignments'])
+        && request.resource.data.assignments.diff(resource.data.assignments).affectedKeys().hasOnly([uid])
+        && before.get('lockedIn', false) == false
+        && after.name == before.name
+        && after.originalNumbers == before.originalNumbers
+        // Same count as the round's lottery: 6 for Lotto 6/49, 7 for Lotto Max.
+        && after.numbers.size() == before.numbers.size()
+        && after.comboKey is string;
+    }
+
+    // ---------- every combination in a final publication: create-only, so never reusable ----------
+    match /usedCombos/{comboKey} {
+      allow get: if isApproved();   // lets a member check one combination before choosing it
+      allow list: if isAdmin();
+      allow create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // ---------- users removed permanently by an admin ----------
+    match /removedUsers/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // ---------- audit trail ----------
+    match /auditLog/{id} {
+      allow read: if isAdmin();
+      allow create: if isApproved() && request.resource.data.byUid == request.auth.uid
+        && (isAdmin() || request.resource.data.action in ['NUMBERS_MODIFIED', 'NUMBERS_LOCKED_IN']);
+      allow update, delete: if false;
+    }
+
+    // ==================== SplitBill (same users and approval as the lottery) ====================
+    function validName(n) { return n is string && n.size() > 0 && n.size() <= 80; }
+    function changes() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // Names only, so approved users can pick each other without seeing e-mails or phones.
+    // Admins keep it in line with the approved users; each user may write their own profile name.
+    match /members/{uid} {
+      allow read: if isApproved();
+      allow create, update: if validName(request.resource.data.name)
+        && request.resource.data.keys().hasOnly(['name', 'addedAt'])
+        && (isAdmin() || (isApproved() && request.auth.uid == uid && request.resource.data.name == meDoc().data.name));
+      allow delete: if isAdmin();
+    }
+
+    // Names typed in for friends without an account. Private to the person who typed them.
+    match /users/{uid}/people/{pid} {
+      allow read: if isApproved() && request.auth.uid == uid;
+      allow create: if isApproved() && request.auth.uid == uid && pid.matches('^m_.+$')
+        && request.resource.data.manual == true && validName(request.resource.data.name);
+    }
+
+    // "My splits" across all bills (collection group query): only your own entries.
+    match /{path=**}/splits/{id} {
+      allow read: if isApproved() && resource.data.uid == request.auth.uid;
+    }
+
+    // A bill can only be fetched by its (unguessable) code, never listed.
+    match /bills/{code} {
+      function bill() { return get(/databases/$(database)/documents/bills/$(code)).data; }
+      function isPayer() { return bill().payerId == request.auth.uid; }
+      function userApproved(uid) {
+        return exists(/databases/$(database)/documents/users/$(uid))
+          && get(/databases/$(database)/documents/users/$(uid)).data.status == 'approved';
+      }
+
+      allow get: if isApproved();
+      allow list: if false;
+      allow create: if isApproved()
+        && code.matches('^[A-Z0-9]{6}$')
+        && request.resource.data.code == code
+        && request.resource.data.payerId == request.auth.uid
+        && validName(request.resource.data.payerName)
+        && request.resource.data.totalCents is int
+        && request.resource.data.totalCents > 0
+        && request.resource.data.locked == false;
+      // After creation the payer can only finalize / reopen. Shop, total and payer are fixed.
+      allow update: if isApproved() && resource.data.payerId == request.auth.uid
+        && changes().hasOnly(['locked']) && request.resource.data.locked is bool;
+      allow delete: if isApproved() && resource.data.payerId == request.auth.uid;
+
+      // One document per person per bill, id = CODE_uid. Reading the list needs the bill code.
+      match /splits/{id} {
+        allow read: if isApproved();
+
+        // While the split is open: a friend may add only themselves, once;
+        // the payer may add their own entry, typed-in (m_...) friends, and approved users.
+        allow create: if isApproved()
+          && id == code + '_' + request.resource.data.uid
+          && request.resource.data.billId == code
+          && validName(request.resource.data.name)
+          && bill().locked == false
+          && (
+            (isPayer() && request.resource.data.uid == request.auth.uid
+              && request.resource.data.role == 'payer' && request.resource.data.status == 'payer')
+            || (request.resource.data.role == 'member' && request.resource.data.status == 'owes' && (
+              (isPayer() && request.resource.data.uid.matches('^m_.+$') && request.resource.data.manual == true)
+              || (isPayer() && request.resource.data.uid != request.auth.uid && request.resource.data.manual == false
+                && userApproved(request.resource.data.uid))
+              || (!isPayer() && request.resource.data.uid == request.auth.uid && request.resource.data.manual == false)
+            ))
+          );
+
+        // Payments only move once the split is finalized.
+        // Payer: confirm / decline / mark paid / undo, on friends' entries.
+        // Friend: only their own entry, only between "owes" and "requested" (never to or from "settled").
+        allow update: if isApproved() && bill().locked == true && resource.data.role == 'member' && (
+          (isPayer()
+            && changes().hasOnly(['status', 'requestedAt', 'declinedAt', 'settledAt'])
+            && request.resource.data.status in ['owes', 'settled'])
+          || (resource.data.uid == request.auth.uid
+            && changes().hasOnly(['status', 'requestedAt', 'declinedAt'])
+            && resource.data.status in ['owes', 'requested']
+            && request.resource.data.status in ['owes', 'requested'])
+        );
+
+        allow delete: if isApproved() && isPayer();
+      }
+    }
+  }
+}

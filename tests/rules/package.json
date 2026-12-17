@@ -1,0 +1,13 @@
+{
+  "name": "lotto-rules-tests",
+  "private": true,
+  "type": "module",
+  "description": "Dev-only tests of firestore.rules. The apps themselves have no npm dependencies.",
+  "scripts": {
+    "test": "firebase emulators:exec --config ../../firebase.json --project demo-lotto --only firestore \"node --test rules.test.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.0.0"
+  }
+}
