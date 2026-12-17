@@ -9,12 +9,14 @@ import {
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import {
   SHOPS, CURRENCIES, MAX_NAME, codeFrom, splitId, parseCode, toCents, initials, calc as calcShares, rankPeople,
-  directoryChanges, shopFromReceipt, parseReceipt,
-} from "./splitlogic.js?v=17";
+  directoryChanges, shopFromReceipt, parseReceipt, nearbyShops, NEAR_M, WIDER_M,
+} from "./splitlogic.js?v=19";
 
 const QR_LIB = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js";
 const SCAN_LIB = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
 const OCR_LIB = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js"; // same copy the photo scan uses
+
+const PLACES = "https://photon.komoot.io/reverse"; // free search of OpenStreetMap; gets the position only when someone asks
 
 // Also report when the server confirms what was cached; without it a "not found" can stay "Loading…".
 const SERVER_TOO = { includeMetadataChanges: true };
@@ -404,6 +406,53 @@ export function initSplit(ctx) {
     return h("div", { class: "stack" }, inp, add, list, note);
   }
 
+  const position = () => new Promise((ok, no) => {
+    if (!navigator.geolocation) { no({ code: 2 }); return; }
+    navigator.geolocation.getCurrentPosition((p) => ok(p.coords), no, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+  });
+  async function placesNear(lat, lon, radius) {
+    const q = new URLSearchParams({ lat: lat.toFixed(5), lon: lon.toFixed(5), radius: String(radius / 1000), limit: "50" });
+    for (const t of ["amenity:cafe", "amenity:fast_food", "shop:coffee"]) q.append("osm_tag", t);
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 15000);
+    try {
+      const r = await fetch(`${PLACES}?${q}`, { signal: stop.signal, referrerPolicy: "no-referrer" });
+      if (!r.ok) throw new Error("Places " + r.status);
+      return (await r.json()).features.map(({ properties: p, geometry: g }) => ({ name: p.name || "", kind: p.osm_value, number: p.housenumber || "", street: p.street || "", city: p.city || "", postcode: p.postcode || "", lon: g.coordinates[0], lat: g.coordinates[1] }));
+    } finally { clearTimeout(timer); }
+  }
+
+  /** "Find coffee shops near me": asks for the position, lists what is close, hands the chosen shop to onPick. */
+  function nearbyFinder(onPick) {
+    const note = h("div", { class: "muted small", "aria-live": "polite" }), list = h("div", { class: "rows", hidden: true });
+    const say = (t) => { note.textContent = t; };
+    const idle = () => say("Tapping sends your location once to an OpenStreetMap search service. We don't save it.");
+    const wider = h("button", { class: "btn outline block", type: "button", hidden: true, onclick: () => find(WIDER_M) }, `Look within ${WIDER_M} metres`);
+    const credit = h("div", { class: "muted small", hidden: true }, "Shop list from ", h("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener" }, "© OpenStreetMap contributors"), ". Some shops may be missing.");
+    const go = h("button", { class: "btn outline block", type: "button", onclick: () => find(NEAR_M) }, "Find coffee shops near me");
+    const clear = () => { list.replaceChildren(); list.hidden = wider.hidden = credit.hidden = true; };
+    async function find(radius) {
+      clear(); go.disabled = true;
+      try {
+        say("Finding where you are…");
+        const at = await position();
+        say("Looking for coffee shops…");
+        const shops = nearbyShops(await placesNear(at.latitude, at.longitude, radius), at.latitude, at.longitude, radius);
+        const rough = at.accuracy > NEAR_M ? ` Your location is only accurate to about ${Math.round(at.accuracy)} metres, so the list may be off.` : "";
+        say((shops.length ? `${shops.length} within ${radius} metres. Tap the one you're at.` : `No coffee shop found within ${radius} metres.${radius === WIDER_M ? " Choose Other and type its name." : ""}`) + rough);
+        list.replaceChildren(...shops.map((s) => h("button", { class: "billrow", type: "button", onclick: () => { clear(); say(`${s.name} is filled in. You can still change it.`); onPick(s); } },
+          h("div", {}, h("b", {}, s.name), s.location && h("div", { class: "muted small" }, s.location)), h("div", { class: "muted" }, `${s.metres} m`))));
+        list.hidden = !shops.length; credit.hidden = false; wider.hidden = radius === WIDER_M;
+      } catch (e) {
+        console.warn("Nearby shops", e);
+        say(e?.code === 1 ? "Location is turned off for this site. Allow it in your browser's site settings, or choose Other and type the shop."
+          : e?.code === 2 || e?.code === 3 ? "Could not find where you are. Check that location is on and try again."
+          : "Could not reach the shop search. Check your connection and try again.");
+      } finally { go.disabled = false; }
+    }
+    idle();
+    return h("div", { class: "stack near" }, go, note, list, wider, credit);
+  }
+
   function viewNew() {
     const d = S.draft, now = new Date(), pad = (n) => String(n).padStart(2, "0");
     if (!d.date) { d.date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`; d.time = `${pad(now.getHours())}:${pad(now.getMinutes())}`; }
@@ -432,6 +481,12 @@ export function initSplit(ctx) {
     const shopAddr = h("div", { class: "muted small", "aria-live": "polite" });
     const shopOwn = h("div", { class: "stack" }, f("f-shop", "Shop name", "text", "shop", { placeholder: "Type any coffee shop", maxlength: 80 }), f("f-loc", "Location", "text", "location", { placeholder: "Street or area", maxlength: 160 }));
     const drawShop = () => { const s = place(); shopOwn.hidden = !!s; shopAddr.hidden = !s; shopAddr.textContent = s ? s.location : ""; };
+    const near = nearbyFinder((s) => {
+      d.pick = ""; d.shop = s.name; d.location = s.location;
+      shopSel.value = ""; drawShop();
+      el.querySelector("#f-shop").value = s.name; el.querySelector("#f-loc").value = s.location;
+      shopSel.focus();
+    });
     const create = h("button", { class: "btn block", type: "button", onclick: async () => {
       const cents = toCents(d.total);
       if (!cents) { toast("Enter the bill total."); el.querySelector("#f-total").focus(); return; }
@@ -446,7 +501,7 @@ export function initSplit(ctx) {
     const cur = h("select", { id: "f-cur", onchange: (e) => { d.currency = e.target.value; } }, CURRENCIES.map((c) => h("option", { value: c, selected: c === d.currency }, c)));
     const el = h("div", { class: "stack" }, h("h1", { class: "band" }, "New split"),
       h("label", { class: "drop" }, fileIn, ic("up", 22), h("div", {}, h("b", {}, "Scan or upload the bill photo")), msg),
-      h("div", { class: "card stack" }, h("div", {}, h("label", { class: "lbl", for: "f-pick" }, "Coffee shop"), shopSel, shopAddr), shopOwn,
+      h("div", { class: "card stack" }, h("div", {}, h("label", { class: "lbl", for: "f-pick" }, "Coffee shop"), shopSel, shopAddr), near, shopOwn,
         h("div", { class: "grid2" }, f("f-date", "Date", "date", "date"), f("f-time", "Time", "time", "time")),
         h("div", { class: "grid2" }, f("f-total", "Bill total", "text", "total", { inputmode: "decimal", placeholder: "0.00" }), h("div", {}, h("label", { class: "lbl", for: "f-cur" }, "Currency"), cur))),
       h("div", { class: "card" }, h("label", { class: "lbl", for: "f-friend" }, "Friends with you (optional)"), picker, chips,

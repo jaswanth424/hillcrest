@@ -1,5 +1,13 @@
 package com.lottogroup.app649.domain
 
+import kotlin.math.PI
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
 /** One coffee shop bill. The 6-character code is its document id. */
 data class SplitBill(
     val code: String,
@@ -134,7 +142,38 @@ object SplitLogic {
         }
     }
 
+    /** How far "Find coffee shops near me" looks, in metres: first NEAR_M, then WIDER_M when asked. */
+    const val NEAR_M = 100
+    const val WIDER_M = 500
+
+    /** A place from the map. kind is cafe, fast_food or coffee. */
+    data class Place(
+        val name: String, val kind: String, val number: String = "", val street: String = "",
+        val city: String = "", val postcode: String = "", val lat: Double, val lon: Double,
+    )
+    data class Nearby(val name: String, val location: String, val metres: Int)
+
     private val I = RegexOption.IGNORE_CASE
+    // OpenStreetMap files some coffee places (McDonald's, many Tim Hortons) under fast food; only those count from there.
+    private val COFFEE = Regex("coffee|caf[eé]|espresso|tim hortons|mcdonald|starbucks|second cup|country style|dunkin|do(ugh)?nut", I)
+
+    /** Metres between two points on the map. */
+    fun metresBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Int {
+        val rad = PI / 180
+        val a = sin((lat2 - lat1) * rad / 2).pow(2) + cos(lat1 * rad) * cos(lat2 * rad) * sin((lon2 - lon1) * rad / 2).pow(2)
+        return (2 * 6371000 * asin(sqrt(a))).roundToInt()
+    }
+
+    /** Coffee shops within [radius] metres, nearest first. */
+    fun nearbyShops(places: List<Place>, lat: Double, lon: Double, radius: Int): List<Nearby> =
+        places.filter { it.name.isNotEmpty() && (it.kind != "fast_food" || COFFEE.containsMatchIn(it.name)) }
+            .map { p ->
+                val street = if (p.street.contains("drive-thr", ignoreCase = true)) "" else listOf(p.number, p.street).filter { it.isNotEmpty() }.joinToString(" ")
+                Nearby(p.name.take(80), listOf(street, p.city, p.postcode).filter { it.isNotEmpty() }.joinToString(", ").take(160), metresBetween(lat, lon, p.lat, p.lon))
+            }
+            .filter { it.metres <= radius }
+            .sortedBy { it.metres }
+
     private val NOT_SHOP = Regex("receipt|invoice|tel|phone|www\\.|http|order|server", I)
     private val STREET = Regex("\\d+\\s+[A-Za-z0-9_. ]+\\b(st|street|ave|avenue|rd|road|blvd|dr|drive|way|ln|lane|hwy|cres|ct|pl|sq|pkwy|parkway)\\b", I)
     private val POSTAL = Regex("[A-Z]\\d[A-Z]\\s?\\d[A-Z]\\d")

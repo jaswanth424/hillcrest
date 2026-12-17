@@ -81,6 +81,11 @@ and approvals.
 4. Friends tap **Settled up**; the payer taps **Accept** or **Not received**. Messages and the count on
    the SplitBill button appear while the app is open.
 
+**Find coffee shops near me** on New split lists coffee shops within 100 metres, nearest first, and fills in
+the name and address of the one you tap; **Look within 500 metres** widens the search. The shops come from
+OpenStreetMap through the free [Photon](https://photon.komoot.io) search (no key or billing), so some may be
+missing. Your location is asked for on the first tap, sent to Photon for that search only, and not saved by the app.
+
 The payer can also mark someone as paid, undo, reopen a split nobody has paid yet, or delete it.
 
 ### Lotto 6/49 and Lotto Max
@@ -160,11 +165,6 @@ The file is read on the device. The app shows how many draws are new, how many a
 taps **Import**. Rules are the same as typing a draw by hand. `data/lotto649-olg-2025-12-03_to_2026-12-09.csv`
 holds every draw OLG's past-results page offered (its last 12 months: 107 draws).
 
-### Who can see past winning numbers
-Every approved user (admin, trusted or guest) can open **Past winning numbers**. Only admins
-can add, edit or import draws.
-
-### One device at a time
 ### Matched numbers
 Final numbers are compared with the winning numbers of their own draw: the first draw of that lottery
 after the day they were published (6/49: Wednesday and Saturday, Lotto Max: Tuesday and Friday, Toronto
@@ -173,6 +173,11 @@ A draw on the publishing day itself doesn't count. Until an admin adds that draw
 numbers**, nothing is coloured. The bonus number is shown but not coloured. **Published numbers** has a
 Lotto 6/49 tab and a Lotto Max tab.
 
+### Who can see past winning numbers
+Every approved user (admin, trusted or guest) can open **Past winning numbers**. Only admins
+can add, edit or import draws.
+
+### One device at a time
 Each account can be signed in on one device at a time. Signing in on a new phone or browser signs
 the account out everywhere else; that device then shows "You were signed out — your account signed
 in on another device." Phones that are off or offline sign out when they next connect.

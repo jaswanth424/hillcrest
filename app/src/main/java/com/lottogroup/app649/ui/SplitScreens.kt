@@ -254,7 +254,9 @@ fun SplitNewScreen(vm: AppViewModel, onBack: () -> Unit) {
         item {
             InfoCard {
                 Choice("Coffee shop", shop?.name ?: "Other", SplitLogic.SHOPS.map { it.name } + "Other") { d.pick = if (it == "Other") "" else it }
-                if (shop != null) Muted(shop.location) else {
+                if (shop != null) Muted(shop.location)
+                NearbyShops { d.pick = ""; d.shop = it.name; d.location = it.location }
+                if (shop == null) {
                     OutlinedTextField(d.shop, { d.shop = it.take(80) }, Modifier.fillMaxWidth(), label = { Text("Shop name") }, singleLine = true)
                     OutlinedTextField(d.location, { d.location = it.take(160) }, Modifier.fillMaxWidth(), label = { Text("Location") }, singleLine = true)
                 }

@@ -88,6 +88,29 @@ export function shopFromReceipt(r) {
   return SHOPS.find((s) => flat(r.location).includes(flat(s.location).slice(-6)) || (r.shop && norm(r.shop) === norm(s.name))) || null;
 }
 
+/** How far "Find coffee shops near me" looks, in metres: first NEAR_M, then WIDER_M when asked. */
+export const NEAR_M = 100, WIDER_M = 500;
+// OpenStreetMap files some coffee places (McDonald's, many Tim Hortons) under fast food; only those count from there.
+const COFFEE = /coffee|caf[eé]|espresso|tim hortons|mcdonald|starbucks|second cup|country style|dunkin|do(ugh)?nut/i;
+
+/** Metres between two points on the map. */
+export function metresBetween(lat1, lon1, lat2, lon2) {
+  const rad = Math.PI / 180, a = Math.sin(((lat2 - lat1) * rad) / 2) ** 2
+    + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(((lon2 - lon1) * rad) / 2) ** 2;
+  return Math.round(2 * 6371000 * Math.asin(Math.sqrt(a)));
+}
+
+/** Coffee shops within `radius` metres, nearest first. places: {name, kind, number, street, city, postcode, lat, lon}. */
+export function nearbyShops(places, lat, lon, radius) {
+  return places.filter((p) => p.name && (p.kind !== "fast_food" || COFFEE.test(p.name)))
+    .map((p) => {
+      const street = /drive-thr/i.test(p.street) ? "" : [p.number, p.street].filter(Boolean).join(" ");
+      return { name: p.name.slice(0, 80), location: [street, p.city, p.postcode].filter(Boolean).join(", ").slice(0, 160), metres: metresBetween(lat, lon, p.lat, p.lon) };
+    })
+    .filter((s) => s.metres <= radius)
+    .sort((a, b) => a.metres - b.metres);
+}
+
 const MONTHS = "janfebmaraprmayjunjulaugsepoctnovdec";
 
 /** Shop, location, date (yyyy-mm-dd), time (HH:mm), total and currency found in receipt text. */

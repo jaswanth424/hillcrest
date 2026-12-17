@@ -91,4 +91,23 @@ class SplitLogicTest {
         assertEquals(SplitLogic.SHOPS[0], SplitLogic.shopFromReceipt(SplitLogic.Receipt(shop = "namste mcdonald")))
         assertNull(SplitLogic.shopFromReceipt(SplitLogic.Receipt(shop = "Other", location = "1 King St")))
     }
+
+    @Test fun `nearby coffee shops - inside the radius, nearest first, no burger places`() {
+        fun at(name: String, kind: String, dLat: Double, number: String = "", street: String = "", postcode: String = "") =
+            SplitLogic.Place(name, kind, number, street, "Mississauga", postcode, 43.59 + dLat, -79.64)
+        val places = listOf(
+            at("Second Cup", "cafe", 0.0008, "4100", "Living Arts Drive", "L5B 4N3"),
+            at("McDonald's", "fast_food", 0.0002, street = "Drive-thru for McDonald's", postcode = "L5B 4L2"),
+            at("Popeyes", "fast_food", 0.0001), at("", "cafe", 0.0001), at("Far Cafe", "cafe", 0.002),
+        )
+        assertEquals(
+            listOf(
+                SplitLogic.Nearby("McDonald's", "Mississauga, L5B 4L2", 22),
+                SplitLogic.Nearby("Second Cup", "4100 Living Arts Drive, Mississauga, L5B 4N3", 89),
+            ),
+            SplitLogic.nearbyShops(places, 43.59, -79.64, 100),
+        )
+        assertEquals(listOf("McDonald's", "Second Cup", "Far Cafe"), SplitLogic.nearbyShops(places, 43.59, -79.64, 500).map { it.name })
+        assertEquals(161, SplitLogic.metresBetween(43.59, -79.64, 43.59, -79.638))
+    }
 }

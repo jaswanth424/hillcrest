@@ -1,7 +1,7 @@
 // Mirrors app/src/test/.../SplitLogicTest.kt
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calc, codeFrom, directoryChanges, initials, parseCode, parseReceipt, rankPeople, shopFromReceipt, splitId, toCents, SHOPS } from "../public/js/splitlogic.js";
+import { calc, codeFrom, directoryChanges, initials, metresBetween, nearbyShops, parseCode, parseReceipt, rankPeople, shopFromReceipt, splitId, toCents, SHOPS } from "../public/js/splitlogic.js";
 
 const entry = (uid, o = {}) => ({ uid, role: "member", status: "owes", joinedAt: 1, ...o });
 const payer = entry("pat", { role: "payer", status: "payer", joinedAt: 9 });
@@ -86,4 +86,19 @@ test("receipt: listed shop found by postal code or name", () => {
   assert.equal(shopFromReceipt({ shop: "x", location: "325 Central, L5B3J6" }), SHOPS[1]);
   assert.equal(shopFromReceipt({ shop: "namste mcdonald", location: "" }), SHOPS[0]);
   assert.equal(shopFromReceipt({ shop: "Other", location: "1 King St" }), null);
+});
+
+test("nearby coffee shops: inside the radius, nearest first, no burger places", () => {
+  const at = (name, kind, dLat, o = {}) => ({ name, kind, number: "", street: "", city: "Mississauga", postcode: "", lat: 43.59 + dLat, lon: -79.64, ...o });
+  const places = [
+    at("Second Cup", "cafe", 0.0008, { number: "4100", street: "Living Arts Drive", postcode: "L5B 4N3" }),
+    at("McDonald's", "fast_food", 0.0002, { street: "Drive-thru for McDonald's", postcode: "L5B 4L2" }),
+    at("Popeyes", "fast_food", 0.0001), at("", "cafe", 0.0001), at("Far Cafe", "cafe", 0.002),
+  ];
+  assert.deepEqual(nearbyShops(places, 43.59, -79.64, 100), [
+    { name: "McDonald's", location: "Mississauga, L5B 4L2", metres: 22 },
+    { name: "Second Cup", location: "4100 Living Arts Drive, Mississauga, L5B 4N3", metres: 89 },
+  ]);
+  assert.deepEqual(nearbyShops(places, 43.59, -79.64, 500).map((s) => s.name), ["McDonald's", "Second Cup", "Far Cafe"]);
+  assert.equal(metresBetween(43.59, -79.64, 43.59, -79.638), 161);
 });
