@@ -1,5 +1,16 @@
 package com.lottogroup.app649.ui
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
@@ -166,14 +177,16 @@ fun Ball(n: Int, size: Dp = 36.dp, highlight: Boolean = false, muted: Boolean = 
         }
     } else Modifier.border(if (muted || plain) 1.5.dp else 2.dp, line, CircleShape)
     Box(Modifier.size(size).then(look), contentAlignment = Alignment.Center) {
-        val px = (size.value * (if (plain || muted) .6f else .54f)).sp
+        // Sized to the ball, which has a fixed size: the system font scale would push the digits out of it.
+        val px = with(LocalDensity.current) { (size * (if (plain || muted) .6f else .54f)).toSp() }
         Text(two(n), style = TextStyle(fontFamily = HeadFont, fontWeight = FontWeight.ExtraBold, fontSize = px, lineHeight = px), color = if (highlight || won) Ink else line, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
 fun BallRow(numbers: List<Int>, size: Dp = 36.dp, highlight: Boolean = false, muted: Boolean = false, plain: Boolean = false, gap: Dp = 6.dp, result: DrawResult? = null) {
-    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+    val said = numbers.sorted().joinToString(", ")
+    Row(Modifier.clearAndSetSemantics { contentDescription = said }, horizontalArrangement = Arrangement.spacedBy(gap)) {
         numbers.sorted().forEach { n ->
             val won = result != null && n in result.winning
             if (won) Box(Modifier.graphicsLayer { translationY = -(result?.jump?.value ?: 0f) * size.toPx() }) { Ball(n, size, highlight, muted, plain, won = true) }
@@ -234,22 +247,25 @@ fun NumberPickerGrid(selected: Set<Int>, onChange: (Set<Int>) -> Unit, max: Int 
                         val n = row * 7 + col
                         if (n > top) continue
                         val on = n in selected
+                        val digits = with(LocalDensity.current) { (cell * 0.5f).toSp() } // fits the fixed cell at any font scale
                         Box(
                             Modifier
                                 .size(cell)
                                 .background(if (on) Lime else Color.White, CircleShape)
                                 .border(if (on) 2.dp else 1.dp, if (on) Ink else Rule, CircleShape)
-                                .clickable {
+                                // TalkBack: "Number 7, checked" / "not checked", like a checkbox.
+                                .toggleable(on, role = Role.Checkbox) {
                                     onChange(if (on) selected - n else if (selected.size < max) selected + n else selected)
-                                },
+                                }
+                                .clearAndSetSemantics { contentDescription = "Number $n" },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(two(n), fontFamily = HeadFont, fontWeight = FontWeight.ExtraBold, fontSize = (cell.value * 0.5f).sp, lineHeight = (cell.value * 0.5f).sp)
+                            Text(two(n), fontFamily = HeadFont, fontWeight = FontWeight.ExtraBold, fontSize = digits, lineHeight = digits)
                         }
                     }
                 }
             }
-            Text("${selected.size} of $max selected", style = MaterialTheme.typography.bodySmall)
+            Text("${selected.size} of $max selected", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -304,7 +320,8 @@ fun Page(
         floatingActionButton = floating,
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            // TalkBack announces the page's name when a new page opens.
+            Modifier.fillMaxSize().padding(pad).imePadding().semantics { paneTitle = title },
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (band == null) 12.dp else 0.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -340,7 +357,7 @@ fun Chip(text: String, color: Color = Tint) {
 
 @Composable
 fun SectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 10.dp))
+    Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 10.dp).semantics { heading() })
 }
 
 @Composable

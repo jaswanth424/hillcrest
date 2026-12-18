@@ -1,5 +1,7 @@
 package com.lottogroup.app649.ui
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -96,7 +98,7 @@ fun HomeScreen(vm: AppViewModel, me: AppUser) {
             Column(Modifier.padding(top = 10.dp)) {
                 CompositionLocalProvider(LocalContentColor provides Color.White) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                        Text("Next up", Modifier.weight(1f).padding(bottom = 10.dp), style = MaterialTheme.typography.headlineLarge)
+                        Text("Next up", Modifier.weight(1f).padding(bottom = 10.dp).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
                         Bench()
                     }
                 }
@@ -294,7 +296,7 @@ internal fun ChangeNumbersDialog(
                 Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("Choose your ${lottery.pick} ${lottery.name} numbers", style = MaterialTheme.typography.titleLarge)
+                Text("Choose your ${lottery.pick} ${lottery.name} numbers", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 Muted("Pick any ${lottery.pick} numbers from 1 to ${lottery.max}. You can change them again until you lock in.")
                 NumberPickerGrid(picked, { picked = it; error = null; warning = null }, max = lottery.pick, top = lottery.max)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

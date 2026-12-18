@@ -1,5 +1,8 @@
 package com.lottogroup.app649.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
@@ -208,9 +211,10 @@ fun GroupEditScreen(vm: AppViewModel, groupId: String?, onBack: () -> Unit) {
         items(approved, key = { it.uid }) { u ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().clickable { members = if (u.uid in members) members - u.uid else members + u.uid },
+                // The whole row is one checkbox for TalkBack (name, e-mail, checked or not).
+                modifier = Modifier.fillMaxWidth().toggleable(u.uid in members, role = Role.Checkbox) { members = if (it) members + u.uid else members - u.uid },
             ) {
-                Checkbox(checked = u.uid in members, onCheckedChange = { members = if (it) members + u.uid else members - u.uid })
+                Checkbox(checked = u.uid in members, onCheckedChange = null)
                 Column(Modifier.weight(1f)) {
                     Text(u.name)
                     Muted("${u.email}, ${Roles.label(u.role)}")
@@ -400,9 +404,9 @@ fun GenerateScreen(vm: AppViewModel, onBack: () -> Unit) {
                 val eligible = users.count { it.uid in g.memberIds && it.isApproved }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().clickable { vm.draftGroupId = g.id },
+                    modifier = Modifier.fillMaxWidth().selectable(vm.draftGroupId == g.id, role = Role.RadioButton) { vm.draftGroupId = g.id },
                 ) {
-                    RadioButton(selected = vm.draftGroupId == g.id, onClick = { vm.draftGroupId = g.id })
+                    RadioButton(selected = vm.draftGroupId == g.id, onClick = null)
                     Column {
                         Text(g.name)
                         Muted("$eligible approved members")

@@ -211,6 +211,9 @@ Chosen numbers in the picker are announced as selected. Each page sets the brows
 to its heading, so screen readers announce the new page. A "Skip to content" link appears on the first Tab.
 Animations stop when the device asks for reduced motion.
 
+The Android app works with TalkBack: each page is announced, titles are headings, picker numbers are read as
+checked or not checked, and a row of numbers is read as one line. Numbers stay inside their circles at large font sizes.
+
 ### Deleting a round
 An admin can open a round and choose **Delete this round** (in review or final), for example after a
 test. It disappears for everyone and can't be brought back. The combinations of a final round are

@@ -1,5 +1,7 @@
 package com.lottogroup.app649.ui
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,7 +82,7 @@ fun CourtHeader(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.f
 }
 
 @Composable
-fun CourtTitle(text: String) = Text(text, style = MaterialTheme.typography.headlineLarge)
+fun CourtTitle(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
 
 /** A button on the court: lime for the main action, outlined in white for the others. */
 @Composable
@@ -253,7 +255,7 @@ fun RoundCourt(vm: AppViewModel, me: AppUser, p: Publication) {
         CompositionLocalProvider(LocalContentColor provides Ink) {
             Column(Modifier.fillMaxWidth().background(KitchenGreen).padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (mine != null) "Everyone else" else "Everyone's numbers", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    Text(if (mine != null) "Everyone else" else "Everyone's numbers", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     Text(if (p.isOpen) "${p.lockedCount} of $total locked in" else "$total ${if (total == 1) "member" else "members"}", fontWeight = FontWeight.Bold)
                 }
                 if (others.isEmpty()) Text("Nobody else is in this round.")

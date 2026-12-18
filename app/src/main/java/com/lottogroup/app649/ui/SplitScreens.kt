@@ -1,5 +1,6 @@
 package com.lottogroup.app649.ui
 
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
@@ -120,7 +121,7 @@ private fun Avatar(split: SplitState, id: String, name: String, size: Dp = 38.dp
             Brush.linearGradient(listOf(Color.hsv(hue, .75f, .62f), Color.hsv((hue + 70) % 360, .75f, .42f))), CircleShape,
         ),
         contentAlignment = Alignment.Center,
-    ) { Text(SplitLogic.initials(name), color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * .36f).sp) }
+    ) { Text(SplitLogic.initials(name), color = Color.White, fontWeight = FontWeight.Bold, fontSize = with(LocalDensity.current) { (size * .36f).toSp() }) }
 }
 
 // ---------------------------------------------------------------- home

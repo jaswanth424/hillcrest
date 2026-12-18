@@ -1,5 +1,6 @@
 package com.lottogroup.app649.ui
 
+import androidx.compose.ui.semantics.heading
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -168,7 +169,7 @@ private fun AuthScreen(vm: AppViewModel) {
     ) {
       Box(Modifier.fillMaxWidth().background(Court).padding(top = 12.dp)) { CourtBanner() }
       Column(Modifier.padding(horizontal = 16.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Lotto Group 6/49", style = MaterialTheme.typography.headlineLarge)
+        Text("Lotto Group 6/49", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
         Muted(if (registering) "Create an account. An administrator will approve it." else "Sign in to see your group's numbers.")
         if (vm.signedOutElsewhere) {
             InfoCard {
