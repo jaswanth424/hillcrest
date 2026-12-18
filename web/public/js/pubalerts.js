@@ -9,7 +9,7 @@
 // only open rounds the member hasn't locked in yet are shown; older events are just remembered.
 // Lotto Max rounds used to be skipped, so the first check that includes them treats them the same way
 // (MAX_READY in `seen` marks it done).
-import { LOTTERIES, LMAX } from "./lotteries.js?v=21";
+import { LOTTERIES, LMAX } from "./lotteries.js?v=22";
 
 const MAX_READY = "max|ready";
 const SIZES = LOTTERIES.map((l) => l.pick);

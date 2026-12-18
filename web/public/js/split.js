@@ -10,7 +10,7 @@ import {
 import {
   SHOPS, CURRENCIES, MAX_NAME, codeFrom, splitId, parseCode, toCents, initials, calc as calcShares, rankPeople,
   directoryChanges, shopFromReceipt, parseReceipt, nearbyShops, NEAR_M, WIDER_M,
-} from "./splitlogic.js?v=21";
+} from "./splitlogic.js?v=22";
 
 const QR_LIB = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js";
 const SCAN_LIB = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
@@ -201,8 +201,8 @@ export function initSplit(ctx) {
     }, 16);
   }
 
-  let baseTitle = document.title;
-  function setTitle(n) { document.title = (n ? `(${n}) ` : "") + baseTitle; }
+  // app.js names the tab after the page; only the "(n) " count of payments to confirm is added here.
+  function setTitle(n) { document.title = (n ? `(${n}) ` : "") + document.title.replace(/^\(\d+\) /, ""); }
   function notifyNews() {
     const cur = new Set(), my = new Map();
     toConfirm().forEach(({ m }) => cur.add(m.s._id));

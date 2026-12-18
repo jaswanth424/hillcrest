@@ -8,16 +8,16 @@ import {
   getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, query, where, orderBy, limit, writeBatch,
   serverTimestamp, arrayRemove, deleteField, getDocs, getDoc, setDoc, updateDoc, Timestamp,
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
-import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=21";
-import { parseDrawText } from "./drawparser.js?v=21";
-import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=21";
-import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=21";
-import { decideAlerts } from "./pubalerts.js?v=21";
-import { torontoDay, nextDrawDate, matched } from "./drawmatch.js?v=21";
-import { sessionAction } from "./session.js?v=21";
-import { initSplit } from "./split.js?v=21";
-import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=21";
-import { generate, combosToRelease, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=21";
+import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=22";
+import { parseDrawText } from "./drawparser.js?v=22";
+import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=22";
+import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=22";
+import { decideAlerts } from "./pubalerts.js?v=22";
+import { torontoDay, nextDrawDate, matched } from "./drawmatch.js?v=22";
+import { sessionAction } from "./session.js?v=22";
+import { initSplit } from "./split.js?v=22";
+import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=22";
+import { generate, combosToRelease, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=22";
 
 // tools/demo/run.mjs sets LOTTO_DEMO to run against the local Firebase emulators instead of the live project.
 const demo = ["localhost", "127.0.0.1"].includes(location.hostname) ? globalThis.LOTTO_DEMO : null;
@@ -31,7 +31,14 @@ if (demo) {
 
 // A browser can still hold an index.html from before SplitBill: add what that page lacks.
 if (!document.querySelector('link[href^="split.css"]')) {
-  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=21" }));
+  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=22" }));
+}
+
+// "Skip to content" link, first thing a keyboard user reaches (made here so an older cached index.html gets it too).
+if (!document.getElementById("skipLink")) {
+  const skip = Object.assign(document.createElement("a"), { id: "skipLink", className: "skip", href: "#", textContent: "Skip to content" });
+  skip.onclick = (e) => { e.preventDefault(); focusPage(); };
+  document.body.prepend(skip);
 }
 
 const ROLES = { admin: "Admin", trusted: "Trusted user", guest: "Guest user" };
@@ -112,19 +119,48 @@ async function run(fn, success) {
   }
 }
 
+// The page behind an open dialog: made inert so Tab and screen readers stay inside the dialog.
+const behindModal = () => ["header.topbar", "#courtBanner", "#progress", "#main", "#toasts", "#skipLink"].map((q) => $(q)).filter(Boolean);
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+let modalReturn = null; // where focus goes back to when the dialog closes
+
 function modal({ title, body, ok = "OK", cancel = "Cancel", onOk, wide }) {
   const root = $("#modalRoot");
-  root.innerHTML = `<div class="modal-back"><div class="modal"${wide ? ' style="max-width:460px"' : ""}>
-    <h3>${esc(title)}</h3><div class="modal-body">${body}</div>
+  const wasOpen = !!root.firstChild;
+  if (!wasOpen) modalReturn = document.activeElement;
+  root.innerHTML = `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"${wide ? ' style="max-width:460px"' : ""}>
+    <h3 id="modalTitle">${esc(title)}</h3><div class="modal-body">${body}</div>
     <div class="actions">${cancel ? `<button class="btn link" data-m="cancel">${esc(cancel)}</button>` : ""}
     <button class="btn" data-m="ok">${esc(ok)}</button></div></div></div>`;
-  const close = () => (root.innerHTML = "");
+  behindModal().forEach((el) => (el.inert = true));
+  const box = root.querySelector(".modal");
+  const close = () => {
+    if (!box.isConnected) return; // already replaced by another dialog
+    root.innerHTML = "";
+    behindModal().forEach((el) => (el.inert = false));
+    const back = modalReturn;
+    modalReturn = null;
+    // The control that opened it may have been redrawn meanwhile: then go to the page heading.
+    if (back?.isConnected && back !== document.body) back.focus();
+    else focusPage();
+  };
   root.querySelector('[data-m="ok"]').onclick = async () => {
     const keep = onOk ? await onOk(root) : false;
     if (!keep) close();
   };
   const c = root.querySelector('[data-m="cancel"]');
   if (c) c.onclick = close;
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key !== "Tab") return;
+    const items = [...box.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+  // Start on the first field or button of the dialog's own content, else on Cancel/OK.
+  (box.querySelector(`.modal-body :is(input, select, textarea)`) || box.querySelector('.modal-body button.on, .modal-body button') || c || box.querySelector('[data-m="ok"]')).focus();
   return root;
 }
 const alertBox = (msg) => modal({ title: "Attention", body: `<p>${esc(msg)}</p>`, cancel: null });
@@ -133,9 +169,9 @@ const balls = (nums, cls = "", r = null) => `<div class="balls">${sortNums(nums)
 
 /** Grid of 1..lottery.max (49 for 6/49, 52 for Lotto Max), 7 per row. */
 function pickerHtml(id, selected, lottery = L649) {
-  let h = `<div class="picker" data-picker="${id}">`;
-  for (let n = 1; n <= lottery.max; n++) h += `<button type="button" data-n="${n}" class="${selected.has(n) ? "on" : ""}">${two(n)}</button>`;
-  return h + `</div><div class="small muted" data-picker-count="${id}">${selected.size} of ${lottery.pick} selected</div>`;
+  let h = `<div class="picker" data-picker="${id}" role="group" aria-label="Numbers 1 to ${lottery.max}, choose ${lottery.pick}">`;
+  for (let n = 1; n <= lottery.max; n++) h += `<button type="button" data-n="${n}" class="${selected.has(n) ? "on" : ""}" aria-pressed="${selected.has(n)}">${two(n)}</button>`;
+  return h + `</div><div class="small muted" data-picker-count="${id}" aria-live="polite">${selected.size} of ${lottery.pick} selected</div>`;
 }
 /** Wires a number picker; `selected` is a Set that is updated in place. */
 function bindPicker(container, id, selected, onChange, pick = 6) {
@@ -148,6 +184,7 @@ function bindPicker(container, id, selected, onChange, pick = 6) {
     if (selected.has(n)) selected.delete(n);
     else if (selected.size < pick) selected.add(n);
     b.classList.toggle("on", selected.has(n));
+    b.setAttribute("aria-pressed", String(selected.has(n)));
     count.textContent = `${selected.size} of ${pick} selected`;
     onChange?.();
   });
@@ -586,7 +623,36 @@ window.addEventListener("hashchange", () => { window.scrollTo(0, 0); render(); }
 $("#backBtn").onclick = () => history.length > 1 ? history.back() : go("");
 $("#signOutBtn").onclick = () => userSignOut();
 
+const APP_TITLE = "Lotto Group 6/49";
+let focusedPage = null; // the page whose heading last got focus
+
+/** Puts focus on the page's heading, so screen readers announce the new page. */
+function focusPage() {
+  const main = $("#main");
+  const h = main.querySelector("h1") || main;
+  if (!h.hasAttribute("tabindex")) h.tabIndex = -1;
+  h.focus({ preventScroll: true });
+}
+
 function render() {
+  const before = shownPage;
+  renderPage();
+  const main = $("#main");
+  const r = route();
+  // Browser tab title: the page's heading, keeping SplitBill's "(2) " count of things waiting.
+  const heading = main.querySelector("h1")?.textContent.trim();
+  const brand = r[0] === "split" && S.session === "ready" ? "SplitBill" : APP_TITLE;
+  const name = heading && heading !== brand && r.length ? `${heading} - ${brand}` : brand;
+  const count = document.title.match(/^\(\d+\) /)?.[0] || "";
+  if (document.title !== count + name) document.title = count + name;
+  // A new page (not a data update): move focus to its heading, unless a dialog is open or this is the first page.
+  if (shownPage !== before && before !== null && !before.startsWith("loading/") && !$("#modalRoot").firstChild && focusedPage !== shownPage) {
+    focusedPage = shownPage;
+    focusPage();
+  }
+}
+
+function renderPage() {
   const main = $("#main");
   const r = route();
   const ready = S.session === "ready";
@@ -912,7 +978,7 @@ function viewPubs(main) {
   const list = S.pubs.filter((p) => p.lottery.id === lot.id);
   main.innerHTML = `<h1>Published numbers</h1>
     <div class="tabs" role="tablist" aria-label="Lottery">${LOTTERIES.map((l) => `<button type="button" role="tab" id="tab-${l.id}" data-tab="${l.id}" aria-controls="pubList" aria-selected="${l.id === lot.id}" tabindex="${l.id === lot.id ? 0 : -1}">${esc(l.name)}</button>`).join("")}</div>
-    <div role="tabpanel" id="pubList" aria-labelledby="tab-${lot.id}">${list.length ? list.map(pubCard).join("") : `<p class="muted">No ${esc(lot.name)} numbers have been published yet.</p>`}</div>`;
+    <div role="tabpanel" id="pubList" aria-labelledby="tab-${lot.id}"><h2 class="sr">${esc(lot.name)} rounds</h2>${list.length ? list.map(pubCard).join("") : `<p class="muted">No ${esc(lot.name)} numbers have been published yet.</p>`}</div>`;
   main.querySelectorAll("[data-tab]").forEach((b) => {
     const show = (id) => { pubLottery = lotteryOf(id); viewPubs(main); main.querySelector(`#tab-${id}`).focus(); };
     b.onclick = () => show(b.dataset.tab);
@@ -1038,7 +1104,8 @@ function viewUsers(main) {
   const filters = [["pending", "Pending"], ["approved", "Approved"], ["rejected", "Rejected"], ["all", "All"]];
   const shown = userFilter === "all" ? S.users : S.users.filter((u) => u.status === userFilter);
   main.innerHTML = `<h1>Users and approvals</h1>
-    <div class="chips">${filters.map(([k, l]) => `<button data-filter="${k}" class="${userFilter === k ? "on" : ""}">${l} (${k === "all" ? S.users.length : S.users.filter((u) => u.status === k).length})</button>`).join("")}</div>
+    <div class="chips">${filters.map(([k, l]) => `<button data-filter="${k}" class="${userFilter === k ? "on" : ""}" aria-pressed="${userFilter === k}">${l} (${k === "all" ? S.users.length : S.users.filter((u) => u.status === k).length})</button>`).join("")}</div>
+    <h2 class="sr">${esc(filters.find(([k]) => k === userFilter)?.[1] || "All")} users</h2>
     ${shown.length ? shown.map((u) => `<div class="card link" data-go="user/${esc(u.uid)}">
       <h3>${esc(u.name)}</h3><div class="muted small">${esc(u.email)}</div>
       <div class="chips">${statusChip(u.status)}<span class="chip">${esc(ROLES[u.role] || u.role)}</span></div>
@@ -1093,7 +1160,7 @@ function viewUser(main, uid) {
 
 // ---------------------------------------------------------------- admin: groups
 function viewGroups(main) {
-  main.innerHTML = `<h1>Groups</h1>
+  main.innerHTML = `<h1>Groups</h1><h2 class="sr">All groups</h2>
     ${S.groups.length ? S.groups.map((g) => `<div class="card link" data-go="group/${esc(g.id)}"><h3>${esc(g.name)}</h3>
       <div class="muted small">${(g.memberIds || []).length} members, created ${dayOf(g.createdAt)}</div></div>`).join("") : `<p class="muted">No groups yet. Use + to create one.</p>`}
     <button class="btn fab" data-go="group-edit/new" title="New group" aria-label="New group">+</button>`;
@@ -1204,6 +1271,7 @@ function viewWinning(main) {
     ${lotteryChips(lot, "data-winlot")}
     <p class="muted">${list.length} ${esc(lot.name)} draws recorded (drawn every ${esc(lot.drawDays)}). These combinations are never generated again.</p>
     ${admin ? importCardHtml() : ""}
+    <h2 class="sr">${esc(lot.name)} draws</h2>
     ${list.map((w) => `<div class="card ${admin ? "link" : ""}" ${admin ? `data-go="winning-edit/${esc(w.id)}"` : ""}>
       <h3>${esc(drawDay(w.drawDate))}</h3>
       <div class="balls">${sortNums(w.numbers || []).map((n) => `<span class="ball">${two(n)}</span>`).join("")} <span>and bonus</span> <span class="ball">${two(w.bonus)}</span></div>

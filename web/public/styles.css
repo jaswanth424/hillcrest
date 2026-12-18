@@ -37,7 +37,11 @@ p { margin: 8px 0; }
 .court-banner { background: var(--blue); }
 .court-banner img { display: block; width: 100%; max-width: 1600px; margin: 0 auto; height: auto; aspect-ratio: 1280 / 150; }
 @media (max-width: 700px) { .court-banner img { aspect-ratio: 640 / 220; } }
-.progress { height: 3px; background: linear-gradient(90deg, var(--ball) 0 30%, transparent 30%) 0 0 / 200% 100%; animation: slide 1s linear infinite; }
+.progress { height: 3px; background: linear-gradient(90deg, var(--ball) 0 30%, transparent 30%) 0 0 / 200% 100%; }
+@media (prefers-reduced-motion: no-preference) { .progress { animation: slide 1s linear infinite; } }
+.skip { position: absolute; left: 8px; top: -60px; z-index: 90; background: var(--ball); color: var(--ink); font-weight: 700; padding: 10px 14px; border-radius: 6px; text-decoration: none; }
+.skip:focus { top: 8px; }
+#main:focus, #main h1:focus { outline: none; }
 @keyframes slide { to { background-position: -200% 0; } }
 
 /* Everything sits in the text column; bands and courts run edge to edge. */

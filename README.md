@@ -19,7 +19,8 @@ same security rules. A user can sign in on either one and sees the same groups a
 Plain HTML, CSS and JavaScript with the Firebase JS SDK loaded from Google's CDN. There's no build
 step. It has every screen the Android app has: sign-in and register, waiting for approval, home,
 users and approvals, roles and trusted-user permissions, groups, winning numbers history,
-generate & publish, publications, the one-time change of your own numbers, and the audit trail.
+generate & publish, the review round (change and lock in your numbers), published numbers, deleting
+a round, SplitBill, and the audit trail.
 
 | File | Purpose |
 |---|---|
@@ -203,6 +204,12 @@ A member can pick any 6 numbers, as long as no other member of the round has the
 combination. If the combination was in an earlier final publication or a previous draw, the app
 warns them and asks them to confirm before saving it (the audit trail records that they did).
 The admin's generated numbers still always avoid past and published combinations.
+
+### Accessibility (web app)
+Dialogs can be used with the keyboard alone (focus moves into them, Tab stays inside, Escape closes them).
+Chosen numbers in the picker are announced as selected. Each page sets the browser tab title and moves focus
+to its heading, so screen readers announce the new page. A "Skip to content" link appears on the first Tab.
+Animations stop when the device asks for reduced motion.
 
 ### Deleting a round
 An admin can open a round and choose **Delete this round** (in review or final), for example after a
