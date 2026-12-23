@@ -8,16 +8,16 @@ import {
   getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, query, where, orderBy, limit, writeBatch,
   serverTimestamp, arrayRemove, deleteField, getDocs, getDoc, setDoc, updateDoc, Timestamp,
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
-import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=22";
-import { parseDrawText } from "./drawparser.js?v=22";
-import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=22";
-import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=22";
-import { decideAlerts } from "./pubalerts.js?v=22";
-import { torontoDay, nextDrawDate, matched } from "./drawmatch.js?v=22";
-import { sessionAction } from "./session.js?v=22";
-import { initSplit } from "./split.js?v=22";
-import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=22";
-import { generate, combosToRelease, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=22";
+import { firebaseConfig, ADMIN_EMAIL } from "./config.js?v=23";
+import { parseDrawText } from "./drawparser.js?v=23";
+import { parseDrawCsv, splitNewDraws, csvColumns } from "./drawcsv.js?v=23";
+import { L649, LOTTERIES, lotteryOf } from "./lotteries.js?v=23";
+import { decideAlerts } from "./pubalerts.js?v=23";
+import { torontoDay, nextDrawDate, matched } from "./drawmatch.js?v=23";
+import { sessionAction } from "./session.js?v=23";
+import { initSplit } from "./split.js?v=23";
+import { LOTTERY_PLAYERS, SPLIT_PLAYERS, BENCH } from "./court.js?v=23";
+import { generate, combosToRelease, comboKey, parseKey, validate, sortNums, NotEnoughCombinationsError } from "./generator.js?v=23";
 
 // tools/demo/run.mjs sets LOTTO_DEMO to run against the local Firebase emulators instead of the live project.
 const demo = ["localhost", "127.0.0.1"].includes(location.hostname) ? globalThis.LOTTO_DEMO : null;
@@ -31,7 +31,7 @@ if (demo) {
 
 // A browser can still hold an index.html from before SplitBill: add what that page lacks.
 if (!document.querySelector('link[href^="split.css"]')) {
-  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=22" }));
+  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "split.css?v=23" }));
 }
 
 // "Skip to content" link, first thing a keyboard user reaches (made here so an older cached index.html gets it too).
@@ -213,15 +213,35 @@ const fromWinning = (d) => {
   return x;
 };
 
+// Every Lotto 6/49 draw since 1982 comes with the site as one file, so it costs no Firestore reads.
+// A draw the admin saved in Firestore replaces the built-in one of the same date.
+let savedWinning = [], oldDraws = [], oldDrawsLoad = null;
+function loadOldDraws() {
+  oldDrawsLoad ??= (async () => {
+    const res = await fetch("data/lotto649-history.csv?v=23");
+    const { draws } = parseDrawCsv(res.ok ? await res.text() : "", L649);
+    if (draws.length < 4000) throw new Error("The list of past draws couldn't be loaded. Check your connection and try again.");
+    oldDraws = draws.map((d) => ({ ...d, id: `old-${d.drawDate}`, builtIn: true, lottery: L649, maxMillionsSets: [], comboKeys: [comboKey(d.numbers)] }));
+    mergeWinning();
+    scheduleRender();
+    return oldDraws;
+  })().catch((e) => { oldDrawsLoad = null; throw e; }); // the next use tries again
+  return oldDrawsLoad;
+}
+function mergeWinning() {
+  const old = splitNewDraws(oldDraws, savedWinning.filter((w) => w.lottery.id === L649.id).map((w) => w.drawDate)).toAdd;
+  S.winning = [...savedWinning, ...old].sort((a, b) => (b.drawDate || "").localeCompare(a.drawDate || ""));
+}
+
 function listen(q, map, key, sort) {
   return onSnapshot(q, (snap) => {
     let list = snap.docs.map(map);
     if (sort) list.sort(sort);
-    S[key] = list;
+    if (key === "winning") { savedWinning = list; mergeWinning(); } else S[key] = list;
     if (key === "pubs") checkPubAlerts(list);
     if (key === "users") splitBill.onUsers(list);
     scheduleRender();
-  }, (e) => { console.error(e); toast(friendly(e)); S[key] = []; scheduleRender(); });
+  }, (e) => { console.error(e); toast(friendly(e)); if (key === "winning") { savedWinning = []; mergeWinning(); } else S[key] = []; scheduleRender(); });
 }
 
 // ---------------------------------------------------------------- "your numbers" notifications
@@ -277,13 +297,15 @@ function stopRoleListeners() {
   roleUnsubs = [];
   splitBill.stop();
   S.users = []; S.groups = []; S.pubs = []; S.winning = []; S.audit = [];
+  savedWinning = [];
 }
 
 function startRoleListeners(me) {
   stopRoleListeners();
   splitBill.start(me);
   const winQ = collection(db, "winningNumbers");
-  roleUnsubs.push(listen(winQ, fromWinning, "winning", (a, b) => (b.drawDate || "").localeCompare(a.drawDate || "")));
+  roleUnsubs.push(listen(winQ, fromWinning, "winning"));
+  loadOldDraws().catch((e) => console.warn("Past draws:", e));
   if (me.role === "admin") {
     roleUnsubs.push(listen(collection(db, "users"), fromUser, "users", byName));
     roleUnsubs.push(listen(collection(db, "groups"), fromDoc, "groups", byName));
@@ -377,7 +399,7 @@ const auditDoc = (action, details) => ({
 function winningData(r) {
   return {
     lottery: r.lottery.id, drawDate: r.drawDate, numbers: sortNums(r.numbers), comboKey: comboKey(r.numbers),
-    bonus: r.bonus, goldenBall: r.goldenBall || "", encore: r.encore,
+    bonus: r.bonus, goldenBall: r.goldenBall || "", encore: r.encore || "",
     maxMillions: (r.maxMillions || []).map(comboKey), updatedAt: serverTimestamp(),
   };
 }
@@ -485,10 +507,12 @@ const A = {
   },
 
   async loadExcluded() {
-    const [used, won] = await Promise.all([getDocs(collection(db, "usedCombos")), getDocs(collection(db, "winningNumbers"))]);
+    // Without the built-in draws this fails, so a past winner is never generated by mistake.
+    const [used, won, old] = await Promise.all([getDocs(collection(db, "usedCombos")), getDocs(collection(db, "winningNumbers")), loadOldDraws()]);
     const set = new Set(used.docs.map((d) => d.id));
     // Main numbers and MAXMILLIONS sets of every lottery: a key's length tells the lotteries apart.
     won.docs.forEach((d) => fromWinning(d).comboKeys.forEach((k) => set.add(k)));
+    old.forEach((d) => d.comboKeys.forEach((k) => set.add(k)));
     return set;
   },
 
@@ -1069,6 +1093,7 @@ function openChange(pub, mine) {
       setBusy(1);
       try {
         if (!confirmReuse) {
+          await loadOldDraws();
           const wonBefore = S.winning.some((w) => w.lottery.id === pub.lottery.id && w.comboKeys.includes(key));
           if (wonBefore || await A.isComboUsed(key)) {
             confirmReuse = true;
@@ -1206,6 +1231,8 @@ function viewGroupEdit(main, id) {
 let winImport = null; // { fileName, toAdd, alreadySaved, errors, lottery }
 /** Which lottery the history page shows (and new draws / imports are for). */
 let winLottery = L649;
+/** The year the history page shows; the newest one when that lottery has no draws in it. */
+let winYear = "";
 const winDates = (lottery) => S.winning.filter((w) => w.lottery.id === lottery.id).map((w) => w.drawDate);
 
 function lotteryChips(selected, attr) {
@@ -1218,7 +1245,7 @@ function importCardHtml() {
     const example = winLottery.goldBall ? "2026-12-09,04,12,24,37,41,44,01,50958596-01,8013687" : "2026-12-11,03,09,17,25,31,44,50,12,8013687";
     return `<div class="card"><h3>Import ${esc(winLottery.name)} draws from a CSV file</h3>
       <p class="muted small">Add many past draws at once. One draw per line: <code>${csvColumns(winLottery)}</code>, for example
-      <code>${example}</code>. Draws already saved are skipped.</p>
+      <code>${example}</code>. ${winLottery.goldBall ? "Gold Ball and Encore" : "Encore"} may be blank. Draws already in the list are skipped.</p>
       <label class="btn secondary">Import CSV<input type="file" id="csvFile" accept=".csv,text/csv,text/plain" hidden></label></div>`;
   }
   const { fileName, toAdd, alreadySaved, errors } = winImport;
@@ -1226,7 +1253,7 @@ function importCardHtml() {
   return `<div class="card"><h3>Import ${esc(fileName)} (${esc(winImport.lottery.name)})</h3>
     <ul class="small">
       <li><b>${toAdd.length}</b> new draw${toAdd.length === 1 ? "" : "s"} to add${toAdd.length ? ` (${esc(dates[0])} to ${esc(dates[dates.length - 1])})` : ""}</li>
-      <li>${alreadySaved.length} already saved, skipped</li>
+      <li>${alreadySaved.length} already in the list, skipped</li>
       <li>${errors.length} line${errors.length === 1 ? "" : "s"} with problems, skipped</li>
     </ul>
     ${errors.length ? `<div class="small error-list">${errors.slice(0, 20).map((e) => `<div>Line ${e.line}: ${esc(e.message)}</div>`).join("")}${errors.length > 20 ? `<div>…and ${errors.length - 20} more</div>` : ""}</div>` : ""}
@@ -1257,7 +1284,7 @@ function bindImport(main) {
     const plan = winImport;
     // Re-check against the latest list in case draws were added meanwhile.
     const { toAdd } = splitNewDraws(plan.toAdd, winDates(plan.lottery));
-    if (!toAdd.length) { toast("Those draws are already saved."); winImport = null; viewWinning(main); return; }
+    if (!toAdd.length) { toast("Those draws are already in the list."); winImport = null; viewWinning(main); return; }
     const ok = await run(() => A.importWinning(toAdd, plan.lottery).then(() => true), `${toAdd.length} draw${toAdd.length === 1 ? "" : "s"} imported`);
     if (ok) { winImport = null; viewWinning(main); }
   };
@@ -1266,16 +1293,20 @@ function bindImport(main) {
 function viewWinning(main) {
   const admin = isAdmin(S.me);
   const lot = winLottery;
-  const list = S.winning.filter((w) => w.lottery.id === lot.id);
+  const all = S.winning.filter((w) => w.lottery.id === lot.id);
+  const years = [...new Set(all.map((w) => w.drawDate.slice(0, 4)))];
+  const year = years.includes(winYear) ? winYear : years[0] || "";
+  const list = all.filter((w) => w.drawDate.startsWith(year));
   main.innerHTML = `<h1>Past winning numbers</h1>
     ${lotteryChips(lot, "data-winlot")}
-    <p class="muted">${list.length} ${esc(lot.name)} draws recorded (drawn every ${esc(lot.drawDays)}). These combinations are never generated again.</p>
+    <p class="muted">${all.length} ${esc(lot.name)} draws recorded${years.length > 1 ? ` since ${esc(years[years.length - 1])}` : ""} (drawn every ${esc(lot.drawDays)}). These combinations are never generated again.</p>
     ${admin ? importCardHtml() : ""}
-    <h2 class="sr">${esc(lot.name)} draws</h2>
+    ${years.length > 1 ? `<label class="field"><span>Year</span><select id="winYear">${years.map((y) => `<option${y === year ? " selected" : ""}>${esc(y)}</option>`).join("")}</select></label>` : ""}
+    <h2 class="sr">${esc(lot.name)} draws ${esc(year)}</h2>
     ${list.map((w) => `<div class="card ${admin ? "link" : ""}" ${admin ? `data-go="winning-edit/${esc(w.id)}"` : ""}>
       <h3>${esc(drawDay(w.drawDate))}</h3>
       <div class="balls">${sortNums(w.numbers || []).map((n) => `<span class="ball">${two(n)}</span>`).join("")} <span>and bonus</span> <span class="ball">${two(w.bonus)}</span></div>
-      <div class="muted small">${[w.goldenBall ? `Golden Ball ${esc(w.goldenBall)}` : "", `Encore ${esc(w.encore)}`].filter(Boolean).join(", ")}</div>
+      ${w.goldenBall || w.encore ? `<div class="muted small">${[w.goldenBall ? `Golden Ball ${esc(w.goldenBall)}` : "", w.encore ? `Encore ${esc(w.encore)}` : ""].filter(Boolean).join(", ")}</div>` : ""}
       ${w.maxMillionsSets.length ? `<div class="muted small">MAXMILLIONS: ${w.maxMillionsSets.length} set${w.maxMillionsSets.length === 1 ? "" : "s"}</div>
         ${w.maxMillionsSets.map((set) => balls(set, "sm muted")).join("")}` : ""}</div>`).join("")}
     ${admin ? `<button class="btn fab" data-go="winning-edit/new" title="Add draw" aria-label="Add draw">+</button>` : ""}`;
@@ -1284,6 +1315,8 @@ function viewWinning(main) {
     if (winImport && winImport.lottery.id !== winLottery.id) winImport = null;
     viewWinning(main);
   }));
+  const yearEl = main.querySelector("#winYear");
+  if (yearEl) yearEl.onchange = () => { winYear = yearEl.value; viewWinning(main); main.querySelector("#winYear")?.focus(); };
   bindGo(main);
   if (admin) bindImport(main);
 }
@@ -1476,8 +1509,8 @@ function viewWinningEdit(main, id) {
     <label class="field"><span>Draw date</span><input type="date" id="wDate" value="${esc(f.date)}"></label>
     <h2>Winning numbers</h2>${pickerHtml("win", f.numbers, lot)}
     <label class="field"><span>Bonus number (01–${lot.max})</span><input type="text" inputmode="numeric" id="wBonus" maxlength="2" value="${esc(f.bonus)}"></label>
-    ${lot.goldBall ? `<label class="field"><span>Golden Ball (XXXXXXXX-XX)</span><input type="text" inputmode="numeric" id="wGolden" maxlength="11" value="${esc(f.golden)}"></label>` : ""}
-    <label class="field"><span>Encore (7 digits)</span><input type="text" inputmode="numeric" id="wEncore" maxlength="7" value="${esc(f.encore)}"></label>
+    ${lot.goldBall ? `<label class="field"><span>Golden Ball (XXXXXXXX-XX, blank if unknown)</span><input type="text" inputmode="numeric" id="wGolden" maxlength="11" value="${esc(f.golden)}"></label>` : ""}
+    <label class="field"><span>Encore (7 digits, blank if unknown)</span><input type="text" inputmode="numeric" id="wEncore" maxlength="7" value="${esc(f.encore)}"></label>
     ${lot.maxMillions ? `<label class="field"><span>MAXMILLIONS numbers (optional)</span>
       <textarea id="wMaxMillions" rows="3" placeholder="One set of ${lot.pick} numbers per line">${esc(f.maxMillions)}</textarea>
       <span class="small muted">Only on draws that had MAXMILLIONS.</span></label>` : ""}
@@ -1540,14 +1573,14 @@ function viewWinningEdit(main, id) {
       (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) ? "Pick the draw date." : null) ||
       (!(bonus >= 1 && bonus <= lot.max) ? `Bonus number must be 01–${lot.max}.` : null) ||
       (nums.includes(bonus) ? `Bonus number can't be one of the ${lot.pick} winning numbers.` : null) ||
-      (lot.goldBall && !/^\d{8}-\d{2}$/.test(f.golden) ? "Golden Ball must look like XXXXXXXX-XX." : null) ||
-      (!/^\d{7}$/.test(f.encore) ? "Encore must be 7 digits." : null) ||
+      (lot.goldBall && f.golden && !/^\d{8}-\d{2}$/.test(f.golden) ? "Golden Ball must look like XXXXXXXX-XX, or be blank." : null) ||
+      (f.encore && !/^\d{7}$/.test(f.encore) ? "Encore must be 7 digits, or blank." : null) ||
       mmProblem ||
-      (S.winning.some((w) => w.id !== existing?.id && w.lottery.id === lot.id && w.drawDate === f.date) ? `A ${lot.name} record for ${f.date} already exists.` : null);
+      (S.winning.some((w) => !w.builtIn && w.id !== existing?.id && w.lottery.id === lot.id && w.drawDate === f.date) ? `A ${lot.name} record for ${f.date} already exists.` : null);
     if (problem) { toast(problem); return; }
     const record = { lottery: lot, drawDate: f.date, numbers: nums, bonus, goldenBall: lot.goldBall ? f.golden : "", encore: f.encore, maxMillions };
-    const ok = await run(() => A.saveWinning(existing?.id, record).then(() => true), "Winning numbers saved");
-    if (ok) { winForm = null; go("winning"); }
+    const ok = await run(() => A.saveWinning(existing?.builtIn ? null : existing?.id, record).then(() => true), "Winning numbers saved");
+    if (ok) { winForm = null; winYear = f.date.slice(0, 4); go("winning"); }
   };
 }
 

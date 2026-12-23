@@ -68,7 +68,7 @@ fun CsvImportCard(vm: AppViewModel, lottery: Lottery) {
             Text("Import ${lottery.name} draws from a CSV file", style = MaterialTheme.typography.titleMedium)
             val example = if (lottery.goldBall) "2026-12-09,04,12,24,37,41,44,01,50958596-01,8013687"
                 else "2026-12-11,03,09,17,25,31,44,50,12,8013687"
-            Muted("Add many past draws at once. One draw per line: ${DrawCsv.columns(lottery)}, for example $example. Draws already saved are skipped.")
+            Muted("Add many past draws at once. One draw per line: ${DrawCsv.columns(lottery)}, for example $example. ${if (lottery.goldBall) "Gold Ball and Encore" else "Encore"} may be blank. Draws already in the list are skipped.")
             message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             OutlinedButton(onClick = { pick.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) }) { Text("Import CSV") }
         } else {
@@ -79,7 +79,7 @@ fun CsvImportCard(vm: AppViewModel, lottery: Lottery) {
                     (if (dates.isNotEmpty()) " (${dates.first()} to ${dates.last()})" else ""),
                 fontWeight = FontWeight.SemiBold,
             )
-            Muted("${p.alreadySaved} already saved, skipped")
+            Muted("${p.alreadySaved} already in the list, skipped")
             Muted("${p.errors.size} line${if (p.errors.size == 1) "" else "s"} with problems, skipped")
             p.errors.take(20).forEach { Text("Line ${it.line}: ${it.message}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             if (p.errors.size > 20) Text("…and ${p.errors.size - 20} more", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

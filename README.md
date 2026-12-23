@@ -147,6 +147,14 @@ The parser reads the date, the 6 numbers (only below the date, so tiles like "On
 ignored), the bonus (after "+" or next to "Bonus"), the Gold Ball and the Encore. Anything it
 can't read is left for the admin to type. Manual entry works as before.
 
+### Every Lotto 6/49 draw since 1982
+**Past winning numbers** lists every Lotto 6/49 draw since June 12, 1982, one year at a time. The list
+comes with both apps as one file (`web/public/data/lotto649-history.csv`, 4,478 draws up to December 19,
+2026), so it doesn't use the free plan's daily Firestore reads. None of these combinations are generated,
+and members are warned if they pick one. Newer draws are added by an admin as before. When an admin opens
+a built-in draw and saves it, the saved one replaces it. Gold Ball and Encore are blank where they aren't
+known (the Gold Ball started in 2022).
+
 ### Importing past draws from a CSV file
 On **Past winning numbers**, an admin can choose **Import CSV** to add many past draws at once.
 One draw per line, 10 columns (a header line is optional). The import is for the lottery chosen at
@@ -159,9 +167,9 @@ Lotto Max:   drawDate,n1,n2,n3,n4,n5,n6,n7,bonus,encore
              2026-12-11,03,09,17,25,31,44,50,12,8013687
 ```
 
-MAXMILLIONS sets aren't part of the CSV; add them on the draw's page.
+Gold Ball and Encore may be left blank. MAXMILLIONS sets aren't part of the CSV; add them on the draw's page.
 
-The file is read on the device. The app shows how many draws are new, how many are already saved
+The file is read on the device. The app shows how many draws are new, how many are already in the list
 (skipped) and which lines have problems (skipped, with the reason), and saves only after the admin
 taps **Import**. Rules are the same as typing a draw by hand. `data/lotto649-olg-2025-12-03_to_2026-12-09.csv`
 holds every draw OLG's past-results page offered (its last 12 months: 107 draws).

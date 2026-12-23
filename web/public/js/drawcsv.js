@@ -4,11 +4,11 @@
 // One draw per line, 10 columns:
 //   Lotto 6/49: drawDate,n1,n2,n3,n4,n5,n6,bonus,goldenBall,encore   2026-12-09,04,12,24,37,41,44,01,50958596-01,8013687
 //   Lotto Max:  drawDate,n1,n2,n3,n4,n5,n6,n7,bonus,encore           2026-12-11,03,09,17,25,31,44,50,12,8013687
-// A header line is optional. Commas, semicolons or tabs separate columns. Dates may be written
+// goldenBall and encore may be blank (the Gold Ball only started in 2022). A header line is optional. Commas, semicolons or tabs separate columns. Dates may be written
 // 2026-12-09 or 2026/12/9. Encore numbers that lost their leading zeros (spreadsheets do that) are
 // padded back to 7 digits.
 
-import { L649 } from "./lotteries.js?v=22";
+import { L649 } from "./lotteries.js?v=23";
 
 export const CSV_COLUMNS = "drawDate,n1,n2,n3,n4,n5,n6,bonus,goldenBall,encore";
 
@@ -60,8 +60,8 @@ export function parseDrawCsv(text, lottery = L649) {
     else if (new Set(numbers).size !== pick) message = `The ${pick} numbers must all be different.`;
     else if (!(bonus >= 1 && bonus <= top)) message = `Bonus number must be 01–${top}.`;
     else if (numbers.includes(bonus)) message = `Bonus number can't be one of the ${pick} winning numbers.`;
-    else if (lottery.goldBall && !/^\d{8}-\d{2}$/.test(goldenBall)) message = "Gold Ball must look like XXXXXXXX-XX.";
-    else if (!/^\d{7}$/.test(encore)) message = "Encore must be 7 digits.";
+    else if (goldenBall && !/^\d{8}-\d{2}$/.test(goldenBall)) message = "Gold Ball must look like XXXXXXXX-XX, or be blank.";
+    else if (encore && !/^\d{7}$/.test(encore)) message = "Encore must be 7 digits, or blank.";
     else if (seen.has(date)) message = `Same draw date as line ${seen.get(date)}.`;
     if (message) { errors.push({ line, message: `${date}: ${message}` }); return; }
     seen.set(date, line);

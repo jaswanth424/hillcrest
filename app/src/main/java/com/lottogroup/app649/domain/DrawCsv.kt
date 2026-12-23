@@ -71,8 +71,8 @@ object DrawCsv {
                 numbers.toSet().size != pick -> "The $pick numbers must all be different."
                 bonus == null || bonus !in 1..top -> "Bonus number must be 01–$top."
                 bonus in numbers -> "Bonus number can't be one of the $pick winning numbers."
-                lottery.goldBall && !GOLDEN.matches(golden) -> "Gold Ball must look like XXXXXXXX-XX."
-                !Regex("^\\d{7}$").matches(encore) -> "Encore must be 7 digits."
+                golden.isNotEmpty() && !GOLDEN.matches(golden) -> "Gold Ball must look like XXXXXXXX-XX, or be blank."
+                encore.isNotEmpty() && !Regex("^\\d{7}$").matches(encore) -> "Encore must be 7 digits, or blank."
                 date in seen -> "Same draw date as line ${seen[date]}."
                 else -> null
             }

@@ -79,3 +79,19 @@ test("Lotto Max columns", () => {
   assert.equal(r.errors[0].message, "2026-12-08: The 7 numbers must each be 01–52.");
   assert.equal(r.errors[1].message, "2026-12-09: Bonus number must be 01–52.");
 });
+
+test("Gold Ball and Encore may be blank", () => {
+  const r = parseDrawCsv("1982-06-12,03,11,12,14,41,43,13,,\n2026-12-12,06,17,24,25,41,46,32,,1234567\n");
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.draws[0], { line: 1, drawDate: "1982-06-12", numbers: [3, 11, 12, 14, 41, 43], bonus: 13, goldenBall: "", encore: "" });
+  assert.equal(r.draws[1].encore, "1234567");
+});
+
+test("the built-in history has every draw since 1982", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const r = parseDrawCsv(await readFile(new URL("../public/data/lotto649-history.csv", import.meta.url), "utf8"));
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.draws.length, 4478);
+  assert.equal(r.draws[0].drawDate, "1982-06-12");
+  assert.equal(new Set(r.draws.map((d) => d.numbers.join("-"))).size, 4478); // no combination has been drawn twice
+});

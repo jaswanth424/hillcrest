@@ -9,7 +9,7 @@
 //     Bigger groups: dealt that many per shuffled deck, so overlap stays low.
 // Throws NotEnoughCombinationsError rather than reuse an old combination.
 
-import { L649 } from "./lotteries.js?v=22";
+import { L649 } from "./lotteries.js?v=23";
 
 /**
  * Reserved combinations to release when a round is deleted: the ones it reserved or used, unless

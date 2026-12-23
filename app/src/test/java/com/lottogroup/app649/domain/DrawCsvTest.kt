@@ -75,6 +75,24 @@ hello,1,2,3,4,5,6,7,12345678-12,1234567
         assertEquals(107, r.draws.size)
     }
 
+    @Test
+    fun goldBallAndEncoreMayBeBlank() {
+        val r = DrawCsv.parse("1982-06-12,03,11,12,14,41,43,13,,\n2026-12-12,06,17,24,25,41,46,32,,1234567\n")
+        assertEquals(emptyList<DrawCsv.Problem>(), r.errors)
+        assertEquals(DrawCsv.Draw(1, "1982-06-12", listOf(3, 11, 12, 14, 41, 43), 13, "", ""), r.draws[0])
+        assertEquals("1234567", r.draws[1].encore)
+    }
+
+    @Test
+    fun builtInHistoryHasEveryDrawSince1982() {
+        val f = listOf("../web/public/data", "web/public/data").map { File(it, "lotto649-history.csv") }.first { it.exists() }
+        val r = DrawCsv.parse(f.readText())
+        assertEquals(emptyList<DrawCsv.Problem>(), r.errors)
+        assertEquals(4478, r.draws.size)
+        assertEquals("1982-06-12", r.draws[0].drawDate)
+        assertEquals(4478, r.draws.map { it.numbers }.toSet().size) // no combination has been drawn twice
+    }
+
     // ---------- Lotto Max ----------
 
     @Test

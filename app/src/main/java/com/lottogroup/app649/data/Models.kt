@@ -98,6 +98,8 @@ data class WinningRecord(
     val lottery: String = Lotteries.L649.id,
     /** Lotto Max only: the MAXMILLIONS sets of that draw, each sorted. */
     val maxMillions: List<List<Int>> = emptyList(),
+    /** From the history file that comes with the app, not saved in Firestore. */
+    val builtIn: Boolean = false,
 ) {
     val lotteryDef get() = Lotteries.of(lottery)
     /** Keys of every winning combination of this draw (main numbers and MAXMILLIONS sets). */

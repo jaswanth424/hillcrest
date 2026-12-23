@@ -16,6 +16,7 @@ import com.lottogroup.app649.data.AppUser
 import com.lottogroup.app649.data.Assignment
 import com.lottogroup.app649.data.AuditEntry
 import com.lottogroup.app649.data.LottoGroup
+import com.lottogroup.app649.data.OldDraws
 import com.lottogroup.app649.data.Perms
 import com.lottogroup.app649.data.Publication
 import com.lottogroup.app649.data.Repo
@@ -32,7 +33,9 @@ import kotlinx.coroutines.flow.combine
 import com.lottogroup.app649.domain.Lotteries
 import com.lottogroup.app649.domain.Lottery
 import com.lottogroup.app649.domain.NumberGenerator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -41,7 +44,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -185,10 +190,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    val winning: StateFlow<List<WinningRecord>> = byAccess(
-        { repo!!.observeWinning().map { l -> l.sortedByDescending { it.drawDate } } },
-        { repo!!.observeWinning().map { l -> l.sortedByDescending { it.drawDate } } },
-    )
+    /** Every Lotto 6/49 draw since 1982, read once from the app itself. */
+    private val oldDraws = viewModelScope.async { OldDraws.load(getApplication()) }
+    private fun allWinning() = repo!!.observeWinning()
+        .combine(flow { emit(runCatching { oldDraws.await() }.getOrDefault(emptyList())) }, OldDraws::merge)
+        .flowOn(Dispatchers.Default)
+
+    val winning: StateFlow<List<WinningRecord>> = byAccess({ allWinning() }, { allWinning() })
     val audit: StateFlow<List<AuditEntry>> = byAccess({ repo!!.observeAudit() }, { flowOf(emptyList()) })
 
     private fun kotlinx.coroutines.flow.Flow<List<LottoGroup>>.sorted() = map { l -> l.sortedBy { it.name.lowercase() } }
@@ -357,8 +365,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var pubLottery by mutableStateOf<Lottery?>(null)
     /** Which lottery the Winning numbers history shows (and new draws / imports are for). */
     var winningLottery by mutableStateOf(Lotteries.L649)
+    /** The year that history shows; the newest one when that lottery has no draws in it. */
+    var winningYear by mutableStateOf("")
 
-    /** Saved draw dates of one lottery (Import CSV skips those). */
+    /** Draw dates of one lottery already in the list (Import CSV skips those). */
     fun winningDates(lottery: Lottery) = winning.value.filter { it.lottery == lottery.id }.map { it.drawDate }
 
     fun saveWinning(id: String?, r: WinningRecord, onDone: () -> Unit) {
@@ -369,23 +379,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             !WinningRecord.DATE.matches(r.drawDate) -> { toast("Pick the draw date."); return }
             r.bonus !in lot.range -> { toast("Bonus number must be 01–${lot.max}."); return }
             r.bonus in r.numbers -> { toast("Bonus number can't be one of the ${lot.pick} winning numbers."); return }
-            lot.goldBall && !WinningRecord.GOLDEN_BALL.matches(r.goldenBall) -> { toast("Golden Ball must look like XXXXXXXX-XX."); return }
-            !WinningRecord.ENCORE.matches(r.encore) -> { toast("Encore must be 7 digits."); return }
+            r.goldenBall.isNotEmpty() && !WinningRecord.GOLDEN_BALL.matches(r.goldenBall) -> { toast("Golden Ball must look like XXXXXXXX-XX, or be blank."); return }
+            r.encore.isNotEmpty() && !WinningRecord.ENCORE.matches(r.encore) -> { toast("Encore must be 7 digits, or blank."); return }
         }
         r.maxMillions.forEachIndexed { i, set ->
             NumberGenerator.validate(set, lot)?.let { toast("MAXMILLIONS line ${i + 1}: $it"); return }
         }
-        if (winning.value.any { it.id != id && it.lottery == r.lottery && it.drawDate == r.drawDate }) {
+        if (winning.value.any { !it.builtIn && it.id != id && it.lottery == r.lottery && it.drawDate == r.drawDate }) {
             toast("A ${lot.name} record for ${r.drawDate} already exists."); return
         }
-        run("Winning numbers saved") { it.saveWinning(id, r, by); onDone() }
+        run("Winning numbers saved") { it.saveWinning(id, r, by); winningYear = r.drawDate.take(4); onDone() }
     }
 
     /** Import CSV: adds the draws whose date isn't saved yet for that lottery. */
     fun importWinning(draws: List<DrawCsv.Draw>, lottery: Lottery, onDone: () -> Unit) {
         val by = me ?: return
         val (toAdd, _) = DrawCsv.splitNew(draws, winningDates(lottery))
-        if (toAdd.isEmpty()) { toast("Those draws are already saved."); onDone(); return }
+        if (toAdd.isEmpty()) { toast("Those draws are already in the list."); onDone(); return }
         val records = toAdd.map { WinningRecord("", it.drawDate, it.numbers, it.bonus, it.goldenBall, it.encore, lottery.id) }
         run("${records.size} draw${if (records.size == 1) "" else "s"} imported") { it.importWinning(records, by); onDone() }
     }
@@ -411,7 +421,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val inOpenRounds = publications.value.filter { it.isOpen }
             .flatMap { p -> p.assignments.map { NumberGenerator.key(it.numbers) } }
         run { r ->
-            val excluded = r.loadExcludedKeys() + inOpenRounds
+            // Without the built-in draws this fails, so a past winner is never generated by mistake.
+            val excluded = r.loadExcludedKeys() + oldDraws.await().flatMap { it.comboKeys } + inOpenRounds
             try {
                 val combos = NumberGenerator.generate(members.size, excluded, lottery = lot)
                 draft = members.zip(combos)
@@ -477,7 +488,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             busy = true
             try {
                 if (!force) {
-                    val wonBefore = winning.value.any { it.lottery == pub.lottery && key in it.comboKeys }
+                    val wonBefore = (winning.value + oldDraws.await()).any { it.lottery == pub.lottery && key in it.comboKeys }
                     if (wonBefore || r.isComboUsed(key)) {
                         onWarn(REUSE_WARNING)
                         return@launch

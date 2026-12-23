@@ -251,14 +251,18 @@ fun GroupEditScreen(vm: AppViewModel, groupId: String?, onBack: () -> Unit) {
 fun WinningScreen(vm: AppViewModel, me: AppUser, onBack: () -> Unit) {
     val all by vm.winning.collectAsStateWithLifecycle()
     val lot = vm.winningLottery
-    val records = all.filter { it.lottery == lot.id }
+    val ofLottery = remember(all, lot) { all.filter { it.lottery == lot.id } }
+    val years = remember(ofLottery) { ofLottery.map { it.drawDate.take(4) }.distinct() }
+    val year = vm.winningYear.takeIf { it in years } ?: years.firstOrNull().orEmpty()
+    val records = remember(ofLottery, year) { ofLottery.filter { it.drawDate.startsWith(year) } }
     val ball = if (lot.pick > 6) 26.dp else 30.dp
     Page("Past winning numbers", onBack, floating = {
         if (me.isAdmin) FloatingActionButton(onClick = { vm.go(Screen.WinningEdit(null)) }) { Icon(Icons.Filled.Add, "Add draw") }
     }) {
         item { LotteryChoice(lot) { vm.winningLottery = it } }
-        item { Muted("${records.size} ${lot.name} draws recorded (drawn every ${lot.drawDays}). These combinations are never generated again.") }
+        item { Muted("${ofLottery.size} ${lot.name} draws recorded${if (years.size > 1) " since ${years.last()}" else ""} (drawn every ${lot.drawDays}). These combinations are never generated again.") }
         if (me.isAdmin) item { CsvImportCard(vm, lot) }
+        if (years.size > 1) item { Choice("Year", year, years) { vm.winningYear = it } }
         items(records, key = { it.id }) { r ->
             InfoCard(onClick = if (me.isAdmin) ({ vm.go(Screen.WinningEdit(r.id)) }) else null) {
                 Text(drawDay(r.drawDate), style = MaterialTheme.typography.titleMedium)
@@ -267,7 +271,8 @@ fun WinningScreen(vm: AppViewModel, me: AppUser, onBack: () -> Unit) {
                     Text("and bonus", maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodySmall)
                     Ball(r.bonus, size = ball)
                 }
-                Muted(listOfNotNull(r.goldenBall.takeIf { it.isNotEmpty() }?.let { "Golden Ball $it" }, "Encore ${r.encore}").joinToString(", "))
+                val extras = listOfNotNull(r.goldenBall.takeIf { it.isNotEmpty() }?.let { "Golden Ball $it" }, r.encore.takeIf { it.isNotEmpty() }?.let { "Encore $it" })
+                if (extras.isNotEmpty()) Muted(extras.joinToString(", "))
                 if (r.maxMillions.isNotEmpty()) {
                     Muted("MAXMILLIONS: ${r.maxMillions.size} set${if (r.maxMillions.size == 1) "" else "s"}")
                     r.maxMillions.forEach { BallRow(it, size = 22.dp, muted = true) }
@@ -327,12 +332,12 @@ fun WinningEditScreen(vm: AppViewModel, recordId: String?, onBack: () -> Unit) {
                     val d = raw.filter(Char::isDigit).take(10)
                     golden = if (d.length > 8) d.substring(0, 8) + "-" + d.substring(8) else d
                 },
-                label = { Text("Golden Ball (XXXXXXXX-XX)") }, singleLine = true,
+                label = { Text("Golden Ball (XXXXXXXX-XX, blank if unknown)") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
             )
         }
         item {
-            OutlinedTextField(encore, { encore = it.filter(Char::isDigit).take(7) }, label = { Text("Encore (7 digits)") }, singleLine = true,
+            OutlinedTextField(encore, { encore = it.filter(Char::isDigit).take(7) }, label = { Text("Encore (7 digits, blank if unknown)") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
         }
         if (lot.maxMillions) item {
@@ -349,7 +354,7 @@ fun WinningEditScreen(vm: AppViewModel, recordId: String?, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     vm.saveWinning(
-                        existing?.id,
+                        existing?.takeIf { !it.builtIn }?.id,
                         WinningRecord(
                             "", date.trim(), numbers.sorted(), bonus.toIntOrNull() ?: 0,
                             if (lot.goldBall) golden else "", encore, lot.id,

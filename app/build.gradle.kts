@@ -18,8 +18,8 @@ android {
         applicationId = "com.lottogroup.app649"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
         val adminEmail = (project.findProperty("ADMIN_EMAIL") as String?) ?: "admin@example.com"
         buildConfigField("String", "ADMIN_EMAIL", "\"$adminEmail\"")
         buildConfigField("boolean", "USE_EMULATOR", "false")
@@ -42,6 +42,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // The past draws file (lotto649-history.csv) is shared with the web app.
+    sourceSets { getByName("main").assets.srcDirs("src/main/assets", "../web/public/data") }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures {
         compose = true
